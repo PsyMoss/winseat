@@ -1,6 +1,6 @@
 ---
 description: Run one or more UI checks in their own windows with Winseat, in parallel
-argument-hint: <what to test, e.g. "open example.com in Chrome and check the title; open Notepad and type hello">
+argument-hint: <what to test, e.g. "open example.com in Chrome and check the title; open example.org in Firefox and read the heading">
 ---
 
 Use the parallel-ui-tests skill to run these checks, one window per check, in parallel where they

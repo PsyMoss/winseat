@@ -18,7 +18,8 @@ If the winseat tools are not available, Winseat is not connected yet: tell the u
    - Windows: `launch {command: [exe, args...], find?: {cmdline_contains}}` (also `attach` to an
      app that is already running: by `pid`, `exe`, `title` or `cmdline_contains`).
    - Linux: `launch` only; each app runs on its own invisible seat.
-   - macOS: `launch {command: ["/Applications/App.app", file?]}`.
+   - macOS: `launch {command: ["App name or /Applications/App.app", args...]}`. Some apps (TextEdit)
+     open a file panel instead of a window: send `key "cmd+n"` for a new document.
    - **Browsers:** always a throwaway profile, never the user's own:
      - Chrome / Edge: `--user-data-dir=<new temp dir> --no-first-run --no-default-browser-check
        --disable-backgrounding-occluded-windows --disable-renderer-backgrounding
@@ -32,6 +33,9 @@ If the winseat tools are not available, Winseat is not connected yet: tell the u
        (see API.md). Delete the temp dir afterwards.
      - Firefox: `-no-remote -profile <new temp dir>` with a `user.js` that turns off first-run
        screens (see the Winseat API.md, "Firefox").
+   - **Keep test windows out of the user's way.** A launched window does not take the focus, but
+     it still appears on top of the user's windows. On Windows start browsers off-screen with
+     `--window-position=-2400,40` unless the user wants to watch; screenshots work there too.
 2. **Look before you act:** `screenshot` the window, then decide where to click. Use
    `space: "grid"` (0–1000) for coordinates read off a scaled screenshot.
 3. **Act:** `click`, `type_text` (any language), `key` (`"ctrl+s"`, `"enter"`), `scroll`,

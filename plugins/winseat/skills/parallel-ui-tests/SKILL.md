@@ -9,6 +9,9 @@ The `winseat` MCP tools give every app window its own virtual mouse, keyboard an
 test gets its own window; the user keeps working in theirs, and nothing you do moves their cursor
 or steals their focus.
 
+If the winseat tools are not available, Winseat is not connected yet: tell the user to run
+`/winseat-setup` and stop. Do not fall back to moving the real mouse or typing on the real keyboard.
+
 ## One test = one window
 
 1. **Start the app with `launch`**, not by hand, so it starts in the background:

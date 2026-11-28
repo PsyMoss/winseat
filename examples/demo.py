@@ -18,6 +18,7 @@ import argparse
 import base64
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -91,17 +92,42 @@ PAGE = (
     "<textarea autofocus dir=auto style='width:100%25;height:95vh;font:20px sans-serif'></textarea>"
 )
 EDGE = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
+PROFILES = []  # throwaway Edge profiles, deleted at the end
+QUERIES = ["lofi hip hop radio", "rust programming", "שירים בעברית", "русская музыка",
+           "موسيقى عربية", "cute cats"]
 
 
-def editor(a):
+def geometry(a, i, n):
+    """Window position and size on Windows: a grid over the right 70 % of the screen (the left
+    part stays free for the person), or far off-screen with --offscreen (for testing)."""
+    if a.offscreen:
+        return -4000 + 40 * i, 40, 900, 700
+    import ctypes
+    from ctypes import wintypes
+
+    wa = wintypes.RECT()
+    ctypes.windll.user32.SystemParametersInfoW(0x30, 0, ctypes.byref(wa), 0)  # SPI_GETWORKAREA
+    cols = 3 if n > 4 else 2 if n > 1 else 1
+    rows = -(-n // cols)
+    x0 = wa.left + int((wa.right - wa.left) * 0.3)
+    w = (wa.right - x0) // cols
+    h = (wa.bottom - wa.top) // rows
+    return x0 + (i % cols) * w, wa.top + (i // cols) * h, w, h
+
+
+def editor(a, i=0, n=1):
     """(command, find) for one window: --app, else TextEdit on macOS, else Edge with a throwaway
     profile showing a text box (Windows 11 notepad.exe hands the start over to a Store app that
     is not its child, so launch cannot follow it)."""
     if a.app:
         return a.app.split(), None
     if MAC:
-        return ["TextEdit"], None
+        # No restored old windows, no autocorrect (it rewrites the demo text), no red underlines.
+        return ["TextEdit", "-ApplePersistenceIgnoreState", "YES",
+                "-NSAutomaticSpellingCorrectionEnabled", "NO", "-CorrectSpellingAutomatically", "NO",
+                "-CheckSpellingWhileTyping", "NO"], None
     profile = tempfile.mkdtemp(prefix="winseat-demo-")
+    PROFILES.append(profile)
     # A new Edge profile signs itself in to the Windows Microsoft account and syncs; these
     # preferences, flags and InPrivate keep the throwaway profile signed out.
     os.makedirs(os.path.join(profile, "Default"))
@@ -112,8 +138,30 @@ def editor(a):
            "--no-default-browser-check", "--disable-backgrounding-occluded-windows",
            "--disable-renderer-backgrounding", "--disable-background-timer-throttling",
            "--disable-features=CalculateNativeWinOcclusion,msImplicitSignin,msEdgeAutoSignIn",
-           "--window-size=700,500", "--new-window", PAGE]
+           "--mute-audio", "--window-position=%d,%d" % geometry(a, i, n)[:2],
+           "--window-size=%d,%d" % geometry(a, i, n)[2:], "--new-window",
+           "https://www.youtube.com/" if a.youtube else PAGE]
     return cmd, {"cmdline_contains": profile}
+
+
+def youtube_worker(ws, app_id, query, delay, seconds, done):
+    """Search YouTube for `query` (the "/" shortcut focuses the search box), then keep scrolling
+    the results until `seconds` have passed."""
+    try:
+        time.sleep(5)
+        ws.call("key", app_id=app_id, keys="/")
+        time.sleep(0.5)
+        ws.call("type_text", app_id=app_id, text=query + "\n", delay_ms=delay)
+        time.sleep(4)
+        end = time.time() + seconds
+        n = 0
+        while time.time() < end:
+            n += 1
+            ws.call("scroll", app_id=app_id, x=500, y=600, space="grid", amount=6 if n % 6 == 0 else -2)
+            time.sleep(1.2)
+        done.append(app_id)
+    except RuntimeError as e:
+        print(f"{app_id}: {e}")
 
 
 def worker(ws, app_id, lines, delay, done):
@@ -134,6 +182,10 @@ def main():
     ap.add_argument("--record", metavar="FILE.mov", help="macOS: record the screen while the demo runs")
     ap.add_argument("--winseatd", help="path to winseatd (Windows, Linux)")
     ap.add_argument("--app", help="command to run in each window (default: TextEdit on macOS, Edge on Windows)")
+    ap.add_argument("--youtube", action="store_true",
+                    help="Windows: each window searches YouTube and scrolls the results")
+    ap.add_argument("--seconds", type=int, default=40, help="--youtube: how long to keep scrolling")
+    ap.add_argument("--offscreen", action="store_true", help="Windows: put the windows off-screen (testing)")
     ap.add_argument("--url", help="use a running winseatd, e.g. http://127.0.0.1:47800")
     ap.add_argument("--token-file")
     a = ap.parse_args()
@@ -146,9 +198,13 @@ def main():
     apps = []
     try:
         for i in range(a.windows):
-            cmd, find = editor(a)
+            cmd, find = editor(a, i, a.windows)
             r = ws.call("launch", command=cmd, **({"find": find} if find else {}))
             apps.append(r["app_id"])
+            if MAC and not a.app:
+                # TextEdit may open its file panel instead of a document; Cmd+N makes a new one.
+                time.sleep(1.5)
+                ws.call("key", app_id=r["app_id"], keys="cmd+n")
             print(f"window {i + 1}: {r['app_id']}")
         input("Arrange the windows the way you want them on screen, then press Enter to start... ")
 
@@ -160,16 +216,23 @@ def main():
             time.sleep(1.5)
 
         done = []
-        threads = [
-            threading.Thread(target=worker, args=(ws, app, TEXTS[i % len(TEXTS)], a.delay, done))
-            for i, app in enumerate(apps)
-        ]
+        if a.youtube:
+            threads = [
+                threading.Thread(target=youtube_worker,
+                                 args=(ws, app, QUERIES[i % len(QUERIES)], a.delay, a.seconds, done))
+                for i, app in enumerate(apps)
+            ]
+        else:
+            threads = [
+                threading.Thread(target=worker, args=(ws, app, TEXTS[i % len(TEXTS)], a.delay, done))
+                for i, app in enumerate(apps)
+            ]
         t0 = time.time()
         for t in threads:
             t.start()
         for t in threads:
             t.join()
-        print(f"{len(done)} windows typed in parallel in {time.time() - t0:.1f} s")
+        print(f"{len(done)} windows worked in parallel for {time.time() - t0:.1f} s")
 
         os.makedirs("demo-shots", exist_ok=True)
         for app in apps:
@@ -197,6 +260,13 @@ def main():
                 except RuntimeError as e:
                     print(e)
         stop()
+        if not a.keep:
+            for p in PROFILES:
+                for _ in range(20):  # Edge may hold files for a moment after closing
+                    shutil.rmtree(p, ignore_errors=True)
+                    if not os.path.exists(p):
+                        break
+                    time.sleep(0.3)
 
 
 if __name__ == "__main__":

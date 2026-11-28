@@ -13,6 +13,7 @@ What this means in practice:
 - **Using Winseat** (running `winseatd`, driving it over HTTP or MCP from your scripts, agents
   or tests) is free, and your own programs that talk to it stay under your own license: the MIT
   clients and the protocol do not pull them under the AGPL.
+- **Companies** may use it internally for free, for evaluation and in production alike.
 - **Changing the core and distributing it, or offering it to others over a network**, means
   publishing your changes under the AGPL-3.0.
 - **Shipping the core inside a closed-source product** without the AGPL terms needs a commercial

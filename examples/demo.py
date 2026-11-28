@@ -149,6 +149,10 @@ def main():
             cmd, find = editor(a)
             r = ws.call("launch", command=cmd, **({"find": find} if find else {}))
             apps.append(r["app_id"])
+            if MAC and not a.app:
+                # TextEdit may open its file panel instead of a document; Cmd+N makes a new one.
+                time.sleep(1.5)
+                ws.call("key", app_id=r["app_id"], keys="cmd+n")
             print(f"window {i + 1}: {r['app_id']}")
         input("Arrange the windows the way you want them on screen, then press Enter to start... ")
 

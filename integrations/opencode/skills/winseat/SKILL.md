@@ -20,19 +20,29 @@ If the winseat tools are not available, Winseat is not connected yet: tell the u
    - Linux: `launch` only; each app runs on its own invisible seat.
    - macOS: `launch {command: ["App name or /Applications/App.app", args...]}`. Some apps (TextEdit)
      open a file panel instead of a window: send `key "cmd+n"` for a new document.
-   - **Browsers:** always a throwaway profile, never the user's own:
-     - Chrome / Edge: `--user-data-dir=<new temp dir> --no-first-run --no-default-browser-check
-       --disable-backgrounding-occluded-windows --disable-renderer-backgrounding
-       --disable-background-timer-throttling --disable-features=CalculateNativeWinOcclusion`, and
-       `find: {cmdline_contains: "<that temp dir>"}`. On Linux add
-       `--ozone-platform=wayland --password-store=basic`. Edge on Windows signs a new
-       profile in to the Microsoft account and syncs: seed `<temp dir>\Default\Preferences`
-       with signin.allowed=false, signin.allowed_on_next_startup=false, sync.requested=false,
-       and add `--inprivate --disable-sync` and
-       `--disable-features=CalculateNativeWinOcclusion,msImplicitSignin,msEdgeAutoSignIn`
-       (see API.md). Delete the temp dir afterwards.
+   - **Browsers:** always a throwaway profile, never the user's own. **Prefer Chrome**, then
+     Firefox; use Edge only when neither is installed. On Windows, Chrome off-screen, copy as is
+     (one new temp dir per window):
+
+     ```json
+     {"command": ["C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+       "--user-data-dir=<new temp dir>", "--no-first-run", "--no-default-browser-check",
+       "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding",
+       "--disable-background-timer-throttling", "--disable-features=CalculateNativeWinOcclusion",
+       "--window-position=-2400,40", "--window-size=1280,800", "<url>"],
+      "find": {"cmdline_contains": "<new temp dir>"}}
+     ```
+
+     More pages for the same test: a new tab in that window (`key "ctrl+t"`, type the URL,
+     `"enter"`), never a tab in the user's own browser. On Linux add
+     `--ozone-platform=wayland --password-store=basic` and drop the window position.
      - Firefox: `-no-remote -profile <new temp dir>` with a `user.js` that turns off first-run
        screens (see the Winseat API.md, "Firefox").
+     - Edge (last resort): the Chrome flags plus, because a new Edge profile signs itself in to
+       the Microsoft account: seed `<temp dir>\Default\Preferences` with signin.allowed=false,
+       signin.allowed_on_next_startup=false, sync.requested=false, and add `--inprivate
+       --disable-sync --disable-features=CalculateNativeWinOcclusion,msImplicitSignin,msEdgeAutoSignIn`.
+     - Delete the temp dir afterwards.
    - **Keep test windows out of the user's way.** A launched window does not take the focus, but
      it still appears on top of the user's windows. On Windows start browsers off-screen with
      `--window-position=-2400,40` unless the user wants to watch; screenshots work there too.

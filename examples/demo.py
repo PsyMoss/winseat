@@ -100,7 +100,10 @@ def editor(a):
     if a.app:
         return a.app.split(), None
     if MAC:
-        return ["TextEdit"], None
+        # No restored old windows, no autocorrect (it rewrites the demo text), no red underlines.
+        return ["TextEdit", "-ApplePersistenceIgnoreState", "YES",
+                "-NSAutomaticSpellingCorrectionEnabled", "NO", "-CorrectSpellingAutomatically", "NO",
+                "-CheckSpellingWhileTyping", "NO"], None
     profile = tempfile.mkdtemp(prefix="winseat-demo-")
     # A new Edge profile signs itself in to the Windows Microsoft account and syncs; these
     # preferences, flags and InPrivate keep the throwaway profile signed out.

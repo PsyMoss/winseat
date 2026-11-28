@@ -96,7 +96,7 @@ rendering places each run. On Windows every row above is part of the end-to-end 
 64-bit); Linux (`wtype`) and macOS (Unicode key events) use the same character-based path.
 
 Two limits: a game that reads raw key presses instead of characters only sees what a US keyboard
-can type, and Chinese, Japanese and Korean text arrives as finished characters, without an input
+can type (a hardware keyboard path is planned, see [Open and detectable](#open-and-detectable)), and Chinese, Japanese and Korean text arrives as finished characters, without an input
 method (IME) window.
 
 ## winseatd — agent API (HTTP + MCP)
@@ -246,6 +246,18 @@ Fallbacks when injection is not possible: a Windows Sandbox (`.wsb`) box with it
 (tested: works, the host cursor is untouched), and a hardware Bluetooth HID device.
 
 Not for games with anti-cheat (injection is forbidden there).
+
+## Open and detectable
+
+Winseat does not hide. It is open source, and every app it drives carries clear marks: the
+module `winseat_hook.dll`, the named pipe `\\.\pipe\winseat-<pid>`, and on macOS the app
+`dev.winseat.Winseat`. A developer who does not want automated input in their game or app can
+detect these and refuse it; one who wants agents and tests to work can support it on purpose.
+Winseat itself refuses anti-cheat processes, elevated apps and password or UAC prompts.
+
+For games that read raw key presses, a hardware path is planned: a small USB or Bluetooth device
+that the PC sees as a real keyboard, named as a Winseat device, so it is just as easy to recognise.
+Use it, build on it, or block it.
 
 See [SPEC.md](SPEC.md) for the M1 design.
 

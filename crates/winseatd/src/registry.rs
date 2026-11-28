@@ -497,6 +497,10 @@ impl Core {
                 out.extend(m);
             }
         }
+        if close {
+            // The backends' note says the app keeps running, which is wrong after a close.
+            out.remove("note");
+        }
         Ok(Output { data: out, image: None })
     }
 

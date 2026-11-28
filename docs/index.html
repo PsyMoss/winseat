@@ -49,6 +49,10 @@ pre code{background:none;padding:0}
 table{width:100%;border-collapse:collapse;font-size:15px}
 th,td{border-bottom:1px solid var(--line);padding:10px 8px;text-align:start;vertical-align:top}
 th{color:var(--mut);font-weight:500}
+.langs{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px}
+.lang{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 14px}
+.lang q{display:block;quotes:none;font-size:19px;unicode-bidi:plaintext;margin-bottom:4px}
+.lang span{font-size:13px;color:var(--mut)}
 .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
 @media (max-width:720px){.stats{grid-template-columns:1fr 1fr}}
 .stat{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}
@@ -144,9 +148,25 @@ claude mcp add --scope user winseat -- C:\path\to\winseat\target\release\winseat
 
 <h2>Same tools on every OS</h2>
 <div class="grid3">
-  <div class="card"><span class="tag">tested</span><h3>Windows</h3><p>Attach to a running app or launch one. Verified with Edge, Chrome, Firefox, a 32-bit DirectInput game and our input probe (1018 checks, 32- and 64-bit). Broader desktop-app coverage is in progress.</p></div>
+  <div class="card"><span class="tag">tested</span><h3>Windows</h3><p>Attach to a running app or launch one. Verified with Edge, Chrome, Firefox, a 32-bit DirectInput game and our input probe (1030 checks, 32- and 64-bit). Broader desktop-app coverage is in progress.</p></div>
   <div class="card"><span class="tag wip">in testing</span><h3>Linux</h3><p>Apps are started with <code>launch</code> on their own seat; attaching to a running app is not possible. Verified on Pop!_OS 26.04 with Chrome, Firefox and a terminal. Needs <code>sway grim wtype xwayland</code>.</p></div>
   <div class="card"><span class="tag wip">in testing</span><h3>macOS</h3><p>Input is posted to the app's process. Verified on macOS 27 with TextEdit. Needs Accessibility and Screen Recording once; some sandboxed Apple apps ignore background input.</p></div>
+</div>
+
+<h2 id="languages">Any language, either direction</h2>
+<p style="margin-top:0">Winseat types characters, not key codes: each one reaches the app as itself, in the order it was written, whatever the keyboard layout. It never reverses or reshapes text; the app lays it out as it would for a person. Every script below is covered by the end-to-end test.</p>
+<div class="langs">
+  <div class="lang"><q dir="ltr" lang="en">Hello, café, ñandú</q><span>Latin · left to right</span></div>
+  <div class="lang"><q dir="ltr" lang="ru">Привет, мир</q><span>Cyrillic · left to right</span></div>
+  <div class="lang"><q dir="rtl" lang="he">שלום עולם</q><span>Hebrew · right to left</span></div>
+  <div class="lang"><q dir="rtl" lang="ar">مَرْحَبًا بالعالم ٤٢</q><span>Arabic · right to left</span></div>
+  <div class="lang"><q dir="ltr" lang="zh">你好世界</q><span>Chinese</span></div>
+  <div class="lang"><q dir="ltr" lang="ja">こんにちは、カタカナ</q><span>Japanese</span></div>
+  <div class="lang"><q dir="ltr" lang="ko">안녕하세요</q><span>Korean</span></div>
+  <div class="lang"><q dir="ltr" lang="th">สวัสดีครับ</q><span>Thai</span></div>
+  <div class="lang"><q dir="ltr" lang="hi">नमस्ते दुनिया</q><span>Devanagari</span></div>
+  <div class="lang"><q dir="auto"><bdi>abc</bdi> <bdi lang="ar">عربي</bdi> 123 <bdi lang="he">שלום</bdi></q><span>Mixed directions in one line</span></div>
+  <div class="lang"><q dir="ltr">👩‍💻 👍🏽</q><span>Emoji, joined sequences</span></div>
 </div>
 
 <h2>Measured: four browser windows at once</h2>

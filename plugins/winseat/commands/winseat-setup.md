@@ -1,16 +1,45 @@
 ---
-description: Check that winseatd is installed and reachable, and help install it
+description: Find winseatd, connect it to Claude Code as the winseat MCP server, and check that it works
 ---
 
-Check the Winseat setup and fix what is missing, explaining each step briefly:
+Set up Winseat for this user. Explain each step in one short sentence, and do not run anything
+with sudo or administrator rights yourself.
 
-1. Is `winseatd` on PATH? Run `winseatd --version`.
-   - If not: Winseat is built from source with Rust (`git clone https://github.com/PsyMoss/winseat`,
-     then `cargo build --release`; on Windows also `cargo build --release --target
-     i686-pc-windows-msvc` for 32-bit apps), or downloaded from the GitHub Releases page. Then
-     put the folder with `winseatd` on PATH, or tell the user how to point this plugin at it.
-2. Linux: are `sway`, `grim`, `wtype` and `Xwayland` installed? If not, give the user the
-   `apt install` line (`sway grim wtype xwayland`); do not run sudo yourself.
-3. macOS: does `~/.winseat-status` show `"accessibility":true` and `"screen_recording":true`?
-   If not, the user must open Winseat.app once and allow both in System Settings.
-4. Call the winseat `list_windows` tool. If it answers, say that Winseat is ready.
+1. **Already connected?** If the winseat `list_windows` tool is available, call it. If it answers,
+   say that Winseat is ready and stop.
+
+2. **Find winseatd.** Try, in this order, and use the first one that runs `--version`:
+   - `winseatd` on PATH (`winseatd --version`);
+   - Windows: `target\x86_64-pc-windows-msvc\release\winseatd.exe` or `target\release\winseatd.exe`
+     in a Winseat checkout the user names; always the 64-bit one, it serves 32-bit apps too;
+   - Linux and macOS: `target/release/winseatd` in a Winseat checkout the user names; macOS also
+     `~/Applications/Winseat.app/Contents/MacOS/winseatd`.
+
+   Not found: tell the user the two ways to get it, and stop until they have it:
+   - download the build for their OS from https://github.com/PsyMoss/winseat/releases (unsigned,
+     so Windows and macOS may warn once);
+   - or build it: `git clone https://github.com/PsyMoss/winseat`, then `cargo build --release`
+     (Rust 1.85 or newer).
+
+3. **Connect it.** Run, with the full path found above in quotes:
+
+   ```
+   claude mcp add --scope user winseat -- "<full path to winseatd>" mcp
+   ```
+
+   If a server named `winseat` already exists with another path, show both paths and ask the user
+   which one to keep before replacing it (`claude mcp remove --scope user winseat`, then add).
+
+4. **OS prerequisites.**
+   - Linux: `sway`, `grim`, `wtype` and `Xwayland` must be installed. If one is missing, give the
+     user `sudo apt install sway grim wtype xwayland` (or their distribution's equivalent).
+   - macOS: input needs Accessibility and screenshots need Screen Recording. The MCP server runs
+     inside the app that runs Claude Code (Terminal, iTerm, the Claude app), so that app needs both
+     permissions in System Settings → Privacy & Security. Missing ones show up as errors with code
+     `permission`.
+   - Windows: nothing else is needed. Elevated (administrator) apps, anti-cheat games and
+     password or UAC prompts are refused by design.
+
+5. **Finish.** A newly added MCP server is loaded when Claude Code starts, so tell the user to
+   restart Claude Code (or open `/mcp` and connect `winseat`) and then run `/winseat-setup` once
+   more: step 1 then confirms that it works.

@@ -10,9 +10,10 @@ mouse, keyboard and focus, while you keep working (Windows, Linux, macOS).
 /plugin install winseat@winseat
 ```
 
-The plugin starts `winseatd mcp`, so `winseatd` must be on your PATH: build it from source
-(`cargo build --release` in the Winseat repo) or take it from the Releases page. Run
-`/winseat-setup` to check everything.
+Then run `/winseat-setup` once. It finds `winseatd` (from the Releases page or your own
+`cargo build --release`), connects it to Claude Code as the `winseat` MCP server
+(`claude mcp add --scope user winseat -- <path> mcp`) and checks the OS prerequisites. Restart
+Claude Code afterwards and run it once more to confirm.
 
 ## Use
 

@@ -1,0 +1,37 @@
+[package]
+name = "winseat-hook"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+description = "Winseat hook DLL: virtual mouse/keyboard/focus inside one game process"
+
+[lib]
+name = "winseat_hook"
+crate-type = ["cdylib"]
+
+[dependencies]
+winseat-proto = { path = "../winseat-proto" }
+# Detours on stable Rust: only RawDetour is used, no nightly features.
+minhook-sys = "0.1"
+log = "0.4"
+simplelog = "0.12"
+
+# Raw Win32 bindings (windows-sys, the raw flavour of the `windows` crate family): the hook is
+# raw FFI with hand-written fn-pointer types and COM vtables, so plain integer/pointer types
+# avoid wrapper conversions and version-dependent signatures.
+[dependencies.windows-sys]
+version = "0.59"
+features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Pipes",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_Input",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+]

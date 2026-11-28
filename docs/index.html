@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Winseat</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Winseat: a local daemon (HTTP + MCP) that gives an app window its own virtual mouse, keyboard and focus, so AI agents and scripts can drive several apps at once while you keep using your PC.">
+<meta property="og:title" content="Winseat — one desktop, many agents">
+<meta property="og:description" content="Give each app its own virtual mouse, keyboard and focus. Run agents and UI tests side by side on one PC and watch them all.">
+<meta property="og:image" content="assets/before.webp">
+<style>
+:root{--bg:#16171b;--fg:#d8d6cf;--mut:#8f8d86;--line:#2c2d33;--card:#1d1e23;--acc:#b3adf0;--accbg:#2a2750;--ok:#8fd3bd;--okbg:#173a31;--hot:#efb59f;--hotbg:#4a2416;color-scheme:dark}
+:root[data-look="light"]{--bg:#f4f3ee;--fg:#2a2a28;--mut:#6b6a64;--line:#d9d6cc;--card:#fbfaf6;--acc:#4f47a8;--accbg:#e6e4f8;--ok:#0F6E56;--okbg:#dcefe7;--hot:#b84f2a;--hotbg:#f6e3dc;color-scheme:light}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);transition:background .2s,color .2s;font:16px/1.6 system-ui,"Segoe UI",sans-serif}
+main{max-width:960px;margin:0 auto;padding-block:32px 80px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+a{color:var(--acc)}
+h1{font-size:40px;margin:0;letter-spacing:-.5px}
+h2{font-size:22px;margin:56px 0 12px}
+.top{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.links{display:flex;gap:14px;align-items:center;font-size:15px;flex-wrap:wrap}
+#look{font-size:13px;padding:2px 10px}
+.lead{font-size:21px;margin:14px 0 6px;font-weight:600}
+.sub{color:var(--mut);font-size:17px;margin:0 0 24px;max-width:70ch}
+.duo{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+@media (max-width:720px){.duo{grid-template-columns:1fr}}
+figure{margin:0;background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+figure img,figure svg{display:block;width:100%;height:auto}
+figcaption{padding:10px 14px;font-size:14px;color:var(--mut)}
+figcaption b{color:var(--fg)}
+pre{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;overflow-x:auto;font:14px/1.5 ui-monospace,Consolas,monospace;margin:8px 0}
+code{font:14px ui-monospace,Consolas,monospace;background:var(--accbg);color:var(--fg);padding:1px 5px;border-radius:4px}
+pre code{background:none;padding:0}
+.grid2{display:grid;grid-template-columns:repeat(2,1fr);gap:14px}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+@media (max-width:720px){.grid2,.grid3{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;min-width:0}
+.card h3{margin:0 0 6px;font-size:17px}.card p,.card li{margin:0;font-size:15px;color:var(--mut)}
+.card ul{margin:0;padding-left:18px}
+.tag{display:inline-block;font-size:12px;border-radius:6px;padding:1px 8px;margin-bottom:8px;background:var(--okbg);color:var(--ok)}
+.tag.wip{background:var(--hotbg);color:var(--hot)}
+.steps{list-style:none;padding:0;margin:0;display:grid;gap:8px}
+.steps li{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;display:grid;grid-template-columns:150px 1fr;gap:12px;transition:background .25s,border-color .25s}
+.steps li.on{background:var(--accbg);border-color:var(--acc)}
+.steps b{font-size:15px}.steps span{font-size:15px;color:var(--mut)}
+@media (max-width:560px){.steps li{grid-template-columns:1fr}}
+.wrap{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th,td{border-bottom:1px solid var(--line);padding:10px 8px;text-align:start;vertical-align:top}
+th{color:var(--mut);font-weight:500}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+@media (max-width:720px){.stats{grid-template-columns:1fr 1fr}}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}
+.stat b{font-size:24px;display:block}.stat span{font-size:13px;color:var(--mut)}
+footer{margin-top:56px;color:var(--mut);font-size:14px}
+</style>
+</head>
+<body><main>
+<div class="top">
+  <h1>Winseat</h1>
+  <nav class="links" aria-label="Project links">
+    <a href="https://github.com/PsyMoss/winseat">GitHub</a>
+    <a href="https://github.com/PsyMoss/winseat/blob/main/packaging/QUICKSTART.md">Quick start</a>
+    <a href="https://github.com/PsyMoss/winseat/blob/main/API.md">API</a>
+    <button id="look" type="button" aria-label="Switch to light theme">Light</button>
+  </nav>
+</div>
+<p class="lead">One desktop, many agents, and you see all of them.</p>
+<p class="sub">Winseat is a small local daemon (HTTP + MCP) that gives an app window its own virtual mouse, keyboard and focus. AI agents and test scripts drive several apps at the same time while you keep typing in yours: no VMs, no extra machines.</p>
+
+<div class="duo">
+  <figure>
+    <img src="assets/before.webp" alt="A person surrounded by dozens of keyboards and mice, holding their head">
+    <figcaption><b>Without it:</b> one cursor and one focus for everybody, so agents and UI tests take turns, or take over your machine.</figcaption>
+  </figure>
+  <figure>
+    <svg viewBox="0 0 480 300" role="img" aria-label="One monitor with four agent windows, each with its own small cursor, your own editor with your cursor, and a tile showing more agents can be added">
+      <rect x="20" y="16" width="440" height="236" rx="12" fill="var(--card)" stroke="var(--line)"/>
+      <g font-size="11" fill="var(--mut)">
+        <rect x="36" y="32" width="128" height="96" rx="8" fill="var(--accbg)"/><text x="44" y="49">agent 1 · app tests</text>
+        <rect x="176" y="32" width="128" height="96" rx="8" fill="var(--accbg)"/><text x="184" y="49">agent 2 · browser QA</text>
+        <rect x="316" y="32" width="128" height="96" rx="8" fill="var(--accbg)"/><text x="324" y="49">agent 3 · game build</text>
+        <rect x="36" y="140" width="128" height="96" rx="8" fill="var(--accbg)"/><text x="44" y="157">agent 4 · docs check</text>
+        <rect x="176" y="140" width="128" height="96" rx="8" fill="var(--okbg)"/><text x="184" y="157" fill="var(--ok)">you · writing code</text>
+        <rect x="316.5" y="140.5" width="127" height="95" rx="8" fill="none" stroke="var(--acc)" stroke-dasharray="5 4"/>
+        <text x="380" y="190" text-anchor="middle" font-size="26" fill="var(--acc)">+</text>
+        <text x="380" y="212" text-anchor="middle" fill="var(--acc)">more agents</text>
+      </g>
+      <g fill="var(--acc)">
+        <path d="M110 80 l0 18 l5 -5 l4 9 l3 -1 l-4 -9 l7 0 z"/>
+        <path d="M250 90 l0 18 l5 -5 l4 9 l3 -1 l-4 -9 l7 0 z"/>
+        <path d="M380 76 l0 18 l5 -5 l4 9 l3 -1 l-4 -9 l7 0 z"/>
+        <path d="M90 190 l0 18 l5 -5 l4 9 l3 -1 l-4 -9 l7 0 z"/>
+      </g>
+      <path d="M240 186 l0 22 l6 -6 l5 11 l4 -2 l-5 -10 l9 0 z" fill="var(--ok)" stroke="var(--card)" stroke-width="1.5"/>
+      <rect x="200" y="262" width="80" height="12" rx="4" fill="var(--line)"/>
+    </svg>
+    <figcaption><b>With Winseat:</b> as many agents as your PC can run work at once, each with its own virtual cursor and keys, in windows you can watch. Your mouse and keyboard stay yours.</figcaption>
+  </figure>
+</div>
+
+<h2>Try it in two minutes</h2>
+<pre><code>git clone https://github.com/PsyMoss/winseat &amp;&amp; cd winseat
+cargo build --release
+claude mcp add --scope user winseat -- C:\path\to\winseat\target\release\winseatd.exe mcp</code></pre>
+<p style="margin:6px 0 0">Then ask Claude Code: <i>"Open Notepad, type hello, and show me a screenshot."</i> Or from a script:
+<code>POST /v1/launch</code> → <code>POST /v1/click</code> → <code>POST /v1/screenshot</code> (see the <a href="https://github.com/PsyMoss/winseat/blob/main/API.md">API</a>). Prefer not to build? Ready-made, unsigned builds are on the Releases page.</p>
+
+<h2>What it changes for developers</h2>
+<div class="grid2">
+  <div class="card"><h3>Tests run side by side</h3><p>Desktop UI tests, browser checks and playtests of your own game no longer wait for the one cursor: each runs in its own window at the same time.</p></div>
+  <div class="card"><h3>You can watch them</h3><p>On Windows and macOS agents work in normal windows you can look at; on Linux each app runs on an invisible seat you can watch with <code>view</code> (VNC). Every action is logged.</p></div>
+  <div class="card"><h3>You stay in control</h3><p>Your typing never lands in an agent's app and theirs never lands in yours. On Windows you can also click into an agent's window to take it over; leave it and the agent continues.</p></div>
+  <div class="card"><h3>It scales on one PC</h3><p>One more agent costs the app itself plus a few MB in winseatd, not a whole VM. There is no fixed number of windows; we measured four Edge windows at once on one i7-8700K.</p></div>
+</div>
+
+<h2>Where it helps</h2>
+<div class="card"><ul>
+  <li>An agent playtests your Unity or Godot build while you keep coding.</li>
+  <li>Click through a legacy Win32 app that has no accessibility tree, from screenshots.</li>
+  <li>Smoke-test a desktop app and its web dashboard in parallel on one machine.</li>
+  <li>Let Claude Code check its own UI changes in a real window without stealing your cursor.</li>
+</ul></div>
+
+<h2>A layer under your tools, not another tool</h2>
+<p style="margin-top:0">Desktop automation tools all share one assumption: one cursor, one keyboard, one focused window per desktop. Winseat removes it. It gives each app its own seat underneath, and anything that can send an HTTP request or speak MCP drives that seat. Keep your tools; they stop fighting you and each other.</p>
+<div class="wrap"><table>
+  <tr><th>You already use</th><th>With Winseat underneath</th></tr>
+  <tr><td>AutoHotkey, Python, PowerShell, Node scripts</td><td>Call the HTTP API instead of SendInput: the same script now runs in several windows at once and never moves your cursor.</td></tr>
+  <tr><td>Claude Code and other AI agents</td><td>The MCP tools give each agent or subagent its own window; you watch them all and keep working.</td></tr>
+  <tr><td>Playwright / Selenium</td><td>Keep them for the web DOM; use Winseat for the native windows around it (installers, desktop clients, games) in the same test run.</td></tr>
+  <tr><td>A spare VM or second PC just for UI tests</td><td>Often no longer needed: the apps run side by side on your own desktop.</td></tr>
+</table></div>
+
+<h2>How one click travels</h2>
+<ol class="steps" id="flow">
+  <li><b>1 · Agent</b><span>Claude Code, a test runner or your script asks for a click at a point in its window, in pixels or on a 0–1000 grid.</span></li>
+  <li><b>2 · winseatd</b><span>Checks the token, refuses requests from web pages and denied apps (anti-cheat, password and UAC prompts), and finds the app's seat.</span></li>
+  <li><b>3 · Seat</b><span>Windows: a hook inside the app. Linux: the app's private compositor. macOS: an event posted to the app's process.</span></li>
+  <li><b>4 · App</b><span>Gets a normal click through the APIs it already uses (window messages, Raw Input, DirectInput), even though it is not the foreground window.</span></li>
+  <li><b>5 · You</b><span>Your cursor, keyboard and focused window are not used.</span></li>
+</ol>
+
+<h2>Same tools on every OS</h2>
+<div class="grid3">
+  <div class="card"><span class="tag">tested</span><h3>Windows</h3><p>Attach to a running app or launch one. Verified with Edge, Chrome, Firefox, a 32-bit DirectInput game and our input probe (1018 checks, 32- and 64-bit). Broader desktop-app coverage is in progress.</p></div>
+  <div class="card"><span class="tag wip">in testing</span><h3>Linux</h3><p>Apps are started with <code>launch</code> on their own seat; attaching to a running app is not possible. Verified on Pop!_OS 26.04 with Chrome, Firefox and a terminal. Needs <code>sway grim wtype xwayland</code>.</p></div>
+  <div class="card"><span class="tag wip">in testing</span><h3>macOS</h3><p>Input is posted to the app's process. Verified on macOS 27 with TextEdit. Needs Accessibility and Screen Recording once; some sandboxed Apple apps ignore background input.</p></div>
+</div>
+
+<h2>Measured: four browser windows at once</h2>
+<p style="color:var(--mut);margin-top:0">Four Edge windows driven in parallel for a minute: search YouTube in English, Russian and Hebrew, play a video, scroll, open and close tabs, screenshots non-stop. One run on an i7-8700K with 48 GB. Four is what we measured, not a limit: winseatd has no cap on windows.</p>
+<div class="stats">
+  <div class="stat"><b>14–24 MB</b><span>winseatd for all four (each Edge itself used 1.2–2.4 GB)</span></div>
+  <div class="stat"><b>~13 / s</b><span>screenshots per window, without focus</span></div>
+  <div class="stat"><b>0</b><span>times a test window took the foreground in that run (protection is best effort)</span></div>
+  <div class="stat"><b>8</b><span>calls served at once by the HTTP server</span></div>
+</div>
+
+<h2>Limits</h2>
+<div class="card"><ul>
+  <li>Windows works by injecting a DLL. Apps with anti-cheat, elevated (admin) apps and password or UAC prompts are refused, and an app that reads the hardware directly may ignore it.</li>
+  <li>Taking over an agent's window by clicking into it works on Windows only.</li>
+  <li>Builds are not code-signed yet, so Windows and macOS may warn when you open them; building from source avoids that.</li>
+  <li>Early project: tested on the apps and machines listed above.</li>
+</ul></div>
+
+<footer>Open source: the Winseat core is AGPL-3.0 (a commercial license is available), clients, plugin and protocol are MIT. Built and maintained together with AI agents.</footer>
+</main>
+<script>
+const steps = [...document.querySelectorAll("#flow li")];
+let i = 0;
+function show() { steps.forEach((s, k) => s.classList.toggle("on", k === i)); }
+show();
+const timer = setInterval(() => { i = (i + 1) % steps.length; show(); }, 2500);
+steps.forEach((s, k) => s.addEventListener("mouseenter", () => { clearInterval(timer); i = k; show(); }));
+const root = document.documentElement, btn = document.getElementById("look");
+function setLook(light) {
+  if (light) root.dataset.look = "light"; else delete root.dataset.look;
+  btn.textContent = light ? "Dark" : "Light";
+  btn.setAttribute("aria-label", light ? "Switch to dark theme" : "Switch to light theme");
+}
+let saved = null; try { saved = localStorage.getItem("winseat-look"); } catch (e) {}
+setLook(saved === "light");
+btn.onclick = () => {
+  const light = root.dataset.look !== "light"; setLook(light);
+  try { localStorage.setItem("winseat-look", light ? "light" : "dark"); } catch (e) {}
+};
+</script>
+</body></html>

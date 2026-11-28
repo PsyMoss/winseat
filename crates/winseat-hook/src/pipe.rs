@@ -1,0 +1,226 @@
+//! Pipe server: `\\.\pipe\winseat-<pid>`, many clients at once (one thread each), one reply line
+//! per command line. Commands from all clients run one at a time (a global lock), so a hold in
+//! one client's `click` never interleaves with another client's input.
+//!
+//! Only the user the game runs as (and SYSTEM) may open the pipe (explicit DACL), never over the
+//! network (PIPE_REJECT_REMOTE_CLIENTS), and the first instance must create the name
+//! (FILE_FLAG_FIRST_PIPE_INSTANCE): if another process already owns it, that name is not served.
+
+use std::fs::File;
+use std::io::{BufRead, BufReader, Write};
+use std::os::windows::io::{FromRawHandle, RawHandle};
+use std::ptr::null_mut;
+use std::sync::Mutex;
+use std::time::Duration;
+
+use winseat_proto::Reply;
+use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, GENERIC_ALL, HANDLE};
+use windows_sys::Win32::Security::{
+    ACL, ACL_REVISION, AddAccessAllowedAce, CreateWellKnownSid, GetLengthSid, GetTokenInformation, InitializeAcl,
+    InitializeSecurityDescriptor, PSID, SECURITY_ATTRIBUTES, SECURITY_DESCRIPTOR, SECURITY_MAX_SID_SIZE,
+    SetSecurityDescriptorDacl, TOKEN_QUERY, TOKEN_USER, TokenUser, WinLocalSystemSid,
+};
+use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_FIRST_PIPE_INSTANCE;
+use windows_sys::Win32::System::Pipes::{
+    ConnectNamedPipe, CreateNamedPipeW, GetNamedPipeClientProcessId, PIPE_REJECT_REMOTE_CLIENTS,
+};
+use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+use crate::commands;
+use crate::hooks::guard;
+
+const PIPE_ACCESS_DUPLEX: u32 = 0x0000_0003;
+/// PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT, local clients only.
+const PIPE_MODE: u32 = PIPE_REJECT_REMOTE_CLIENTS;
+const ERROR_PIPE_CONNECTED: i32 = 535;
+const PIPE_UNLIMITED_INSTANCES: u32 = 255;
+const SECURITY_DESCRIPTOR_REVISION: u32 = 1;
+
+/// Security descriptor "full access for the current user and SYSTEM, nobody else" and the
+/// buffers it points into (all on the heap, so moving this struct keeps the pointers valid).
+struct PipeSecurity {
+    _user: Vec<u64>,
+    _system: Vec<u64>,
+    _acl: Vec<u64>,
+    sd: Box<SECURITY_DESCRIPTOR>,
+}
+
+impl PipeSecurity {
+    fn new() -> Result<PipeSecurity, String> {
+        let os = |what: &str| format!("{what} failed: {}", std::io::Error::last_os_error());
+        unsafe {
+            // The user this process runs as, from its token.
+            let mut token: HANDLE = null_mut();
+            if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+                return Err(os("OpenProcessToken"));
+            }
+            let mut len = 0u32;
+            GetTokenInformation(token, TokenUser, null_mut(), 0, &mut len);
+            let mut user = vec![0u64; (len as usize).div_ceil(8).max(8)];
+            let ok = GetTokenInformation(token, TokenUser, user.as_mut_ptr().cast(), (user.len() * 8) as u32, &mut len);
+            let err = (ok == 0).then(|| os("GetTokenInformation(TokenUser)"));
+            CloseHandle(token);
+            if let Some(e) = err {
+                return Err(e);
+            }
+            let user_sid: PSID = (*(user.as_ptr() as *const TOKEN_USER)).User.Sid;
+
+            let mut system = vec![0u64; (SECURITY_MAX_SID_SIZE as usize).div_ceil(8)];
+            let mut cb = (system.len() * 8) as u32;
+            if CreateWellKnownSid(WinLocalSystemSid, null_mut(), system.as_mut_ptr().cast(), &mut cb) == 0 {
+                return Err(os("CreateWellKnownSid(LocalSystem)"));
+            }
+            let system_sid: PSID = system.as_mut_ptr().cast();
+
+            // ACL header + two ACCESS_ALLOWED_ACEs (8 bytes each before the SID), DWORD-aligned.
+            let acl_len = (std::mem::size_of::<ACL>() as u32 + 2 * 8 + GetLengthSid(user_sid) + GetLengthSid(system_sid) + 3) & !3;
+            let mut acl = vec![0u64; (acl_len as usize).div_ceil(8)];
+            let pacl: *mut ACL = acl.as_mut_ptr().cast();
+            if InitializeAcl(pacl, acl_len, ACL_REVISION) == 0 {
+                return Err(os("InitializeAcl"));
+            }
+            if AddAccessAllowedAce(pacl, ACL_REVISION, GENERIC_ALL, user_sid) == 0
+                || AddAccessAllowedAce(pacl, ACL_REVISION, GENERIC_ALL, system_sid) == 0
+            {
+                return Err(os("AddAccessAllowedAce"));
+            }
+            let mut sd: Box<SECURITY_DESCRIPTOR> = Box::new(std::mem::zeroed());
+            let psd: *mut SECURITY_DESCRIPTOR = &mut *sd;
+            if InitializeSecurityDescriptor(psd.cast(), SECURITY_DESCRIPTOR_REVISION) == 0 {
+                return Err(os("InitializeSecurityDescriptor"));
+            }
+            if SetSecurityDescriptorDacl(psd.cast(), 1, pacl, 0) == 0 {
+                return Err(os("SetSecurityDescriptorDacl"));
+            }
+            Ok(PipeSecurity { _user: user, _system: system, _acl: acl, sd })
+        }
+    }
+
+    fn attributes(&self) -> SECURITY_ATTRIBUTES {
+        SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: (&*self.sd as *const SECURITY_DESCRIPTOR).cast_mut().cast(),
+            bInheritHandle: 0,
+        }
+    }
+}
+
+/// Serializes command execution across all connected clients.
+static EXEC: Mutex<()> = Mutex::new(());
+
+/// Serves the current pipe name and the pre-rename `vinput-<pid>` one (for old clients).
+pub fn spawn() {
+    let pid = std::process::id();
+    for name in [winseat_proto::pipe_name(pid), winseat_proto::legacy_pipe_name(pid)] {
+        let r = std::thread::Builder::new()
+            .name("winseat-pipe".into())
+            .spawn(move || guard(|| (), || server_loop(&name)));
+        if let Err(e) = r {
+            log::error!("pipe: cannot start thread: {e}");
+        }
+    }
+}
+
+fn server_loop(name: &str) {
+    let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+    let security = match PipeSecurity::new() {
+        Ok(s) => s,
+        Err(e) => {
+            // Never fall back to the default DACL (it lets other users read the pipe).
+            log::error!("pipe: not serving {name}: cannot build its security descriptor: {e}");
+            return;
+        }
+    };
+    let sa = security.attributes();
+    log::info!("pipe: serving {name}");
+    let mut next_id: u64 = 1;
+    // The first instance must create the name; later ones join it.
+    let mut first = true;
+    loop {
+        let open_mode = PIPE_ACCESS_DUPLEX | if first { FILE_FLAG_FIRST_PIPE_INSTANCE } else { 0 };
+        let h = unsafe {
+            CreateNamedPipeW(wide.as_ptr(), open_mode, PIPE_MODE, PIPE_UNLIMITED_INSTANCES, 4096, 4096, 0, &sa)
+        };
+        if h.is_null() || h as isize == -1 {
+            let e = std::io::Error::last_os_error();
+            if first && e.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) {
+                log::error!("pipe: {name} already exists (owned by another process or hook); not serving it");
+                return;
+            }
+            log::error!("pipe: CreateNamedPipeW failed: {e}");
+            std::thread::sleep(Duration::from_secs(1));
+            continue;
+        }
+        first = false;
+        let connected = unsafe { ConnectNamedPipe(h, null_mut()) } != 0
+            || std::io::Error::last_os_error().raw_os_error() == Some(ERROR_PIPE_CONNECTED);
+        if !connected {
+            unsafe { CloseHandle(h) };
+            std::thread::sleep(Duration::from_millis(100));
+            continue;
+        }
+        // File takes ownership of the handle and closes it on drop.
+        let file = unsafe { File::from_raw_handle(h as RawHandle) };
+        let id = next_id;
+        next_id += 1;
+        // Who is driving us: the client's pid and program, for the record.
+        let client = client_identity(h as usize);
+        log::info!("pipe: client {id} connected: {client}");
+        let r = std::thread::Builder::new()
+            .name(format!("winseat-client-{id}"))
+            .spawn(move || {
+                guard(|| (), || serve(&file));
+                log::info!("pipe: client {id} disconnected");
+            });
+        if let Err(e) = r {
+            log::error!("pipe: cannot start client thread: {e}");
+        }
+    }
+}
+
+fn serve(file: &File) {
+    let mut reader = BufReader::new(file);
+    let mut writer = file;
+    let mut line = String::new();
+    loop {
+        line.clear();
+        match reader.read_line(&mut line) {
+            Ok(0) | Err(_) => return,
+            Ok(_) => {}
+        }
+        let reply = {
+            // A panic inside a command is caught by guard, so the lock is never poisoned in
+            // practice; recover anyway rather than wedging every client.
+            let _exec = EXEC.lock().unwrap_or_else(|e| e.into_inner());
+            guard(|| Reply::err("internal error"), || commands::handle_line(&line))
+        };
+        let out = format!("{reply}\n");
+        if writer.write_all(out.as_bytes()).is_err() || writer.flush().is_err() {
+            return;
+        }
+    }
+}
+
+/// "pid=<n> exe=<path>" of the process on the other end of the pipe (best effort).
+fn client_identity(h: usize) -> String {
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    };
+    let mut pid = 0u32;
+    if unsafe { GetNamedPipeClientProcessId(h as _, &mut pid) } == 0 {
+        return "pid=? exe=?".into();
+    }
+    let exe = unsafe {
+        let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if p.is_null() {
+            None
+        } else {
+            let mut buf = vec![0u16; 1024];
+            let mut len = buf.len() as u32;
+            let ok = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, buf.as_mut_ptr(), &mut len);
+            CloseHandle(p);
+            (ok != 0).then(|| String::from_utf16_lossy(&buf[..len as usize]))
+        }
+    };
+    format!("pid={pid} exe={}", exe.as_deref().unwrap_or("?"))
+}

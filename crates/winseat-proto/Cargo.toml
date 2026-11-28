@@ -1,0 +1,8 @@
+[package]
+name = "winseat-proto"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Winseat pipe protocol: commands, replies, key names"
+
+[dependencies]

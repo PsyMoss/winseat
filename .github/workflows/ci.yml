@@ -1,0 +1,104 @@
+name: CI
+
+# Economy mode (private repo, limited Actions minutes): every PR builds and tests Windows x64,
+# Linux and the Python client; the expensive jobs (Windows 32-bit, macOS, Python on Windows) run
+# only on a manual run or on a PR labelled "full-ci", and always before a release (release.yml).
+# Doc-only changes skip CI.
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**/*.md", "docs/**", "LICENSE*"]
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+    paths-ignore: ["**/*.md", "docs/**", "LICENSE*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [x86_64-pc-windows-msvc, i686-pc-windows-msvc]
+        full:
+          - ${{ (github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && 'yes' || 'no' }}
+        exclude:
+          - target: i686-pc-windows-msvc
+            full: 'no'
+    env:
+      RUSTFLAGS: -D warnings
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          rustup target add ${{ matrix.target }}
+      - name: Build
+        run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Test
+        if: matrix.target == 'x86_64-pc-windows-msvc'
+        run: cargo test --release --locked --target ${{ matrix.target }}
+
+  linux:
+    # winseatd's seat backend; the other crates are Windows-only.
+    runs-on: ubuntu-latest
+    env:
+      RUSTFLAGS: -D warnings
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+      - name: Build
+        run: cargo build --release --locked -p winseatd -p winseat-proto
+      - name: Test
+        run: cargo test --release --locked -p winseatd -p winseat-proto
+
+  macos:
+    # winseatd's cgevent backend (Apple silicon runner); x86_64 is cross-built. Full CI only.
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-ci')
+    runs-on: macos-latest
+    env:
+      RUSTFLAGS: -D warnings
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          rustup target add x86_64-apple-darwin
+      - name: Build
+        run: cargo build --release --locked -p winseatd -p winseat-proto
+      - name: Build x86_64
+        run: cargo build --release --locked -p winseatd --target x86_64-apple-darwin
+      - name: Test
+        run: cargo test --release --locked -p winseatd -p winseat-proto
+      - name: Winseat.app
+        run: |
+          bash -n packaging/macos/build.sh
+          bash packaging/macos/build.sh "$RUNNER_TEMP/apps"
+          test -x "$RUNNER_TEMP/apps/Winseat.app/Contents/MacOS/Winseat"
+
+  python:
+    # The Python client's tests (the pipe tests run on Windows only).
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        full:
+          - ${{ (github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && 'yes' || 'no' }}
+        exclude:
+          - os: windows-latest
+            full: 'no'
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Test
+        run: python -m unittest discover -s clients/python/tests -v

@@ -1,0 +1,28 @@
+[build-system]
+requires = ["hatchling>=1.18"]
+build-backend = "hatchling.build"
+
+[project]
+name = "winseat"
+version = "0.1.0"
+description = "Python client for Winseat: drive one Windows app (virtual mouse, keyboard, focus) over winseatd's HTTP API or the hook pipe."
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+dependencies = []
+keywords = ["windows", "automation", "input", "agent", "mcp"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: Microsoft :: Windows",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Typing :: Typed",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/winseat"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src/winseat", "tests", "README.md", "pyproject.toml"]

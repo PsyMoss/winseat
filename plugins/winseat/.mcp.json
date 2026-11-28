@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "winseat": {
+      "command": "winseatd",
+      "args": ["mcp"]
+    }
+  }
+}

@@ -1,0 +1,15 @@
+[package]
+name = "winseat"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+description = "Injector for winseat_hook.dll and one-shot pipe client"
+
+[[bin]]
+name = "winseat"
+path = "src/main.rs"
+
+[dependencies]
+winseat-core = { path = "../winseat-core" }
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }

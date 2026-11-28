@@ -1,0 +1,23 @@
+[package]
+name = "winseat-probe"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Test window for the Winseat end-to-end test: records every input path it receives as JSON lines"
+
+[[bin]]
+name = "winseat-probe"
+path = "src/main.rs"
+
+# Raw Win32 only (window, Raw Input, polling APIs); DirectInput 8 is loaded at run time with
+# hand-written COM vtables, so no DirectInput feature or import library is needed.
+[dependencies.windows-sys]
+version = "0.59"
+features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_Input",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+]

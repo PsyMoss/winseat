@@ -1,0 +1,13 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/winseat-proto",
+    "crates/winseat-core",
+    "crates/winseat-hook",
+    "crates/winseat",
+    "crates/winseatd",
+    "crates/winseat-probe",
+]
+
+[profile.release]
+lto = true

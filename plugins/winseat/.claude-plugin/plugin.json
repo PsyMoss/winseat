@@ -1,0 +1,12 @@
+{
+  "name": "winseat",
+  "version": "0.1.0",
+  "description": "Give each app its own virtual mouse, keyboard and focus. Claude runs UI tests and agents in several windows at once (Windows, Linux, macOS) without touching your cursor.",
+  "author": {
+    "name": "PsyMoss"
+  },
+  "homepage": "https://github.com/PsyMoss/winseat",
+  "repository": "https://github.com/PsyMoss/winseat",
+  "license": "MIT",
+  "keywords": ["testing", "ui-testing", "automation", "desktop", "computer-use", "mcp", "parallel"]
+}

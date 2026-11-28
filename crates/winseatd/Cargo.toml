@@ -1,0 +1,51 @@
+[package]
+name = "winseatd"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+description = "Winseat agent daemon: HTTP/JSON and MCP (stdio) doors over attach/launch, screenshot and input"
+
+[[bin]]
+name = "winseatd"
+path = "src/main.rs"
+
+[dependencies]
+winseat-proto = { path = "../winseat-proto" }
+# Deny-list rules on every platform; injection, pipe client and window search on Windows.
+winseat-core = { path = "../winseat-core" }
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+serde_json = "1"
+# The HTTP door is a small server of our own in http.rs (std::net, no async runtime).
+png = "0.17"
+base64 = "0.22"
+
+# Raw Win32 for the screenshot path (GDI + PrintWindow), window/process queries, the deny-list
+# (Toolhelp module snapshot, token elevation), the exclusive loopback socket (WinSock,
+# SO_EXCLUSIVEADDRUSE) and the token RNG (BCryptGenRandom) — so no socket2/getrandom crates.
+# Wdk_System_Threading: NtQueryInformationProcess (process command lines). Win32_System_Console:
+# the Ctrl+C / close handler that releases the apps before exiting.
+[target.'cfg(windows)'.dependencies.windows-sys]
+version = "0.59"
+features = [
+    "Wdk_System_Threading",
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Networking_WinSock",
+    "Win32_Security",
+    "Win32_Security_Cryptography",
+    "Win32_Storage_Xps",
+    "Win32_System_Console",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+]
+
+# Linux seat backend: signals (SIGTERM/SIGINT/SIGHUP → kill all seats), PR_SET_PDEATHSIG for
+# the sway/app children, process-group kill, getuid. macOS: kill(pid, 0), proc_pidpath. libc is
+# already in Cargo.lock (a dependency of other crates here), so `--locked` builds keep working.
+# The macOS backend calls CoreGraphics / CoreFoundation / ApplicationServices through its own
+# small `extern "C"` declarations (macos/sys.rs) instead of objc2/core-graphics crates: no new
+# crates, no Cargo.lock change.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

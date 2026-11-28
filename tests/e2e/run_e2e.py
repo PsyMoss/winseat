@@ -799,6 +799,18 @@ TEXTS = [
     ("russian", "Привет"),
     ("hebrew", "שלום"),
     ("mixed", "abc 123 שלום"),
+    ("arabic", "مرحبا بالعالم"),
+    ("arabic_harakat", "مَرْحَبًا"),
+    ("arabic_digits", "رقم ٤٢ و 42"),
+    ("persian_zwnj", "می‌خواهم"),
+    ("mixed_rtl", "abc عربي 123 שלום"),
+    ("chinese", "你好世界"),
+    ("japanese", "こんにちは、カタカナ"),
+    ("korean", "안녕하세요"),
+    ("thai", "สวัสดีครับ"),
+    ("hindi", "नमस्ते दुनिया"),
+    ("combining", "é ñ"),
+    ("emoji_zwj", "👩‍💻 👍🏽"),
 ]
 
 

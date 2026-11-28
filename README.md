@@ -75,6 +75,30 @@ flowchart LR
 * The agent sends simple text commands (`move 320 200`, `click left`, `tap i`) and reads the
   window picture back.
 
+## Languages
+
+Winseat types characters, not key codes. Each character reaches the app as itself, in the order
+it was written, so the keyboard layout and the language do not matter. Winseat never reverses,
+reorders or reshapes text: the app lays it out exactly as it would for a person typing.
+
+| Writing system | Direction | Tested with |
+|---|---|---|
+| Latin | left to right | English; accents and combining marks (é, ñ) |
+| Cyrillic | left to right | Russian |
+| Hebrew | right to left | Hebrew, also mixed with English and numbers |
+| Arabic | right to left | Arabic with vowel marks, Arabic-Indic digits, Persian with zero-width non-joiner |
+| Chinese, Japanese, Korean | left to right | Hanzi, hiragana and katakana, Hangul |
+| Thai, Devanagari | left to right | Thai, Hindi |
+| Emoji | — | skin tones and joined sequences (👩‍💻) |
+
+A mixed line such as `abc عربي 123 שלום` arrives in its logical order and the app's own bidi
+rendering places each run. On Windows every row above is part of the end-to-end test (32- and
+64-bit); Linux (`wtype`) and macOS (Unicode key events) use the same character-based path.
+
+Two limits: a game that reads raw key presses instead of characters only sees what a US keyboard
+can type, and Chinese, Japanese and Korean text arrives as finished characters, without an input
+method (IME) window.
+
 ## winseatd — agent API (HTTP + MCP)
 
 `winseatd.exe` attaches to apps (injecting the hook if needed), takes screenshots **without
@@ -212,7 +236,7 @@ Build: [BUILDING.md](BUILDING.md#macos).
 ## Roadmap
 | step | what | status |
 |---|---|---|
-| M1 | Windows hook: DirectInput, Raw Input, cursor, fake focus; one app driven while the owner works | **done** — verified with a 32-bit DirectInput game and the end-to-end test (1018/1018) |
+| M1 | Windows hook: DirectInput, Raw Input, cursor, fake focus; one app driven while the owner works | **done** — verified with a 32-bit DirectInput game and the end-to-end test (1030/1030) |
 | M2 | browsers and more apps (Edge/Chromium first) | started — Edge + YouTube in 4 windows at once, no focus stealing |
 | M3 | ordinary desktop apps (Win32 messages, UI Automation where possible), per-app profiles | planned |
 | M4 | agent API (MCP + HTTP): frames out without focus, input in — see API.md | done for Windows and Linux; macOS in testing |

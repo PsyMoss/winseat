@@ -95,7 +95,10 @@ class DiscoverTests(unittest.TestCase):
             seen.append(c.token)
             return {"ok": True}
 
-        disc.discover(token="given", folder=self.dir, probe=probe)
+        disc.discover(port=47800, token="given", folder=self.dir, probe=probe)
+        # A given token never goes to ports found by scanning.
+        with self.assertRaises(ValueError):
+            disc.discover(token="given", folder=self.dir, probe=probe)
         tf = os.path.join(self.dir, "other.txt")
         with open(tf, "w", encoding="utf-8") as f:
             f.write("tf\n")

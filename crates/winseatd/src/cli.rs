@@ -87,7 +87,13 @@ pub fn post(d: &Daemon, tool: &str, args: &Value) -> Result<Value> {
         return Ok(body);
     }
     let code = body["code"].as_str().map(str::to_string).unwrap_or_else(|| format!("HTTP {status}"));
-    bail!("{code}: {}", body["error"].as_str().unwrap_or("request failed"))
+    bail!("{}: {}", clean(&code), clean(body["error"].as_str().unwrap_or("request failed")))
+}
+
+/// Server-supplied text for the terminal: control characters (C0, DEL, C1) removed, so a window
+/// title or an error cannot carry escape sequences into the user's terminal.
+pub fn clean(s: &str) -> String {
+    s.chars().filter(|c| !c.is_control()).collect()
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -151,6 +157,10 @@ fn token_for(g: &Given, port: u16, dir: Option<&Path>) -> Result<Option<String>>
 pub fn find(g: &Given) -> Result<(Daemon, Value)> {
     let dir = startup::data_dir();
     let files = dir.as_deref().map(token_files).unwrap_or_default();
+    // A token the user typed goes to the port they named, never to ports found by scanning.
+    if g.token.is_some() && g.port.is_none() {
+        bail!("--token needs --port (without them each port gets only its own token file)");
+    }
     let explicit = g.port.is_some() || g.token_file.is_some();
     let mut last_err = None;
     for port in ports_to_try(g.port, g.token_file, &files) {
@@ -194,7 +204,7 @@ pub fn truncate(s: &str, max: usize) -> String {
 fn cell(v: &Value) -> String {
     match v {
         Value::Null => "-".into(),
-        Value::String(s) => s.clone(),
+        Value::String(s) => clean(s),
         other => other.to_string(),
     }
 }
@@ -212,7 +222,7 @@ pub fn format_table(status: &Value) -> String {
             Some((Some(x), Some(y))) => format!("{x},{y}"),
             _ => "-".into(),
         };
-        let title = a["title"].as_str().map(|t| winutil::isolate(&truncate(t, TITLE_MAX))).unwrap_or_default();
+        let title = a["title"].as_str().map(|t| winutil::isolate(&truncate(&clean(t), TITLE_MAX))).unwrap_or_default();
         rows.push(vec![
             cell(&a["app_id"]),
             cell(&a["pid"]),
@@ -330,7 +340,7 @@ pub fn watch(g: &Given, interval: Duration) -> Result<()> {
     loop {
         let text = match fetch(g, &mut daemon) {
             Ok(v) => format_table(&v),
-            Err(e) => format!("{e:#}\n"),
+            Err(e) => format!("{}\n", clean(&format!("{e:#}"))),
         };
         let mut out = std::io::stdout().lock();
         if tty {
@@ -470,6 +480,12 @@ mod tests {
         apps.push(json!({ "app_id": "app-5", "pid": 5, "title": "Heroes II" }));
         let e = resolve_app(&apps, "heroes").unwrap_err().to_string();
         assert!(e.contains("2 apps match") && e.contains("app-4321") && e.contains("app-5"), "{e}");
+    }
+
+    #[test]
+    fn clean_drops_control_characters() {
+        assert_eq!(clean("a\x1b]0;pwned\x07b\u{9b}c\td"), "a]0;pwnedbcd");
+        assert_eq!(clean("שלום abc"), "שלום abc");
     }
 
     #[test]

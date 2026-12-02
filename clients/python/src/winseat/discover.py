@@ -121,13 +121,16 @@ def discover(
 ) -> Discovered:
     """The first winseatd that answers ``status``.
 
-    ``token`` / ``token_file`` apply to every port tried; otherwise each port's own token file
+    ``token`` needs ``port``; ``token_file`` goes to one port only; otherwise each port's own token file
     in ``folder`` (default :func:`token_dir`) is used. ``probe`` replaces the ``status`` call
     (tests). Raises ``WinseatError("not_running")`` when none answers; with an explicit
     ``port`` / ``token_file`` the error of that one port is raised instead.
     """
     folder = folder if folder is not None else token_dir()
     ask = probe or (lambda c: c.call("status"))
+    # A token the caller gave goes to the port they named, never to ports found by scanning.
+    if token is not None and port is None:
+        raise ValueError("token needs port (without them each port gets only its own token file)")
     explicit = port is not None or token_file is not None
     last: Optional[WinseatError] = None
     for p in ports_to_try(port, token_file, token_files(folder)):

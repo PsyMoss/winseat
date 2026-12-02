@@ -5,6 +5,9 @@ may still change between minor versions.
 
 ## Unreleased
 
+- While the person has a DirectInput game with `map` set, its cursor follows their real pointer
+  exactly, so the pointer and the game cursor no longer drift apart (one cursor on screen).
+
 - `status` tool (HTTP `POST /v1/status` and MCP): every attached app with exe, title, bits,
   backend, the configured owner (`agent` / `auto` / `human`) and who has it right now, input
   calls per second, calls waiting, clicks and clicks the game read (`ok delivered`), and the

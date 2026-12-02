@@ -375,6 +375,22 @@ impl State {
         (dx, dy)
     }
 
+    /// While the person has the game (and `map` is set): the motion, in the game's units, that
+    /// puts the game's cursor right under the person's real pointer at client (x, y). Their
+    /// pointer has acceleration and DPI scaling, the raw mouse motion does not, so following the
+    /// raw motion lets the two cursors drift apart. None without `map`.
+    pub fn follow_motion(&self, x: i32, y: i32, cw: i32, ch: i32) -> Option<(i32, i32)> {
+        let m = self.map?;
+        if !self.g_known || cw <= 0 || ch <= 0 {
+            return None;
+        }
+        let (tx, ty) = self.client_to_game(x, y, cw, ch);
+        let tx = tx.clamp(0.0, (m.w - 1) as f64);
+        let ty = ty.clamp(0.0, (m.h - 1) as f64);
+        let g = self.gain();
+        Some((((tx - self.gx) / g).round() as i32, ((ty - self.gy) / g).round() as i32))
+    }
+
     /// Real motion the game read while the person had it: keep the tracked cursor in step.
     pub fn track_real(&mut self, dx: i32, dy: i32) {
         if !self.g_known {

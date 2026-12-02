@@ -82,6 +82,11 @@ difference between the target and that cursor, so:
   The picture is fitted into the client area keeping its aspect (bars are skipped). `gain` is the
   game's own mouse speed, if it is not 100 %.
 
+While the person has the game and `map` is set, the game's cursor follows their real pointer
+exactly (its position mapped into the game), not the raw mouse motion: Windows pointer
+acceleration and monitor scaling would otherwise let the game's cursor and the pointer drift
+apart, and the person would see two cursors.
+
 `map` starts the tracked cursor at the picture's center; `gsync` corrects it when the game's
 real cursor is known. Without `map`, `move` works in client pixels 1:1, as before. `click`
 waits (up to 300 ms per step) until a DirectInput game has read the press and the release, so a

@@ -117,17 +117,8 @@ found.client.set_owner("app-1234", "auto")
 
 ## Panel
 
-```
-python -m winseat.panel [--top] [--port N] [--token-file PATH]
-```
-
-A small window (tkinter, stdlib) with every attached app: name, exe and bitness, counters
-(`act/s`, `queue`, `clicks` read/sent, game `cursor`) and an `agent | auto | you` switch per app
-that calls `set_owner`. Refreshes every second; shows "winseatd not running" and keeps trying when
-there is none. Made to stay on screen: dim colours on black, the content shifts by 1-2 px every 3
-minutes, and everything dims to half after a minute without changes (back at once on any change
-or when the mouse is over it). `--top` keeps it above other windows; its position is remembered
-in `panel.json` next to the token files.
+The status panel is no longer part of this package: it is the native `winseat-panel` binary that
+ships next to winseatd (see [the main README](../../README.md#panel)).
 
 ## Errors
 

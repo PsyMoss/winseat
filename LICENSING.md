@@ -6,7 +6,7 @@ product buy a commercial license instead.
 | Part | Paths | License |
 |---|---|---|
 | Core | `crates/winseat-hook`, `crates/winseat-core`, `crates/winseat`, `crates/winseatd`, `packaging/macos` | [AGPL-3.0-only](LICENSE-AGPL) |
-| Clients and everything else | `crates/winseat-proto`, `crates/winseat-probe`, `clients/`, `plugins/`, `tests/`, `docs/`, other files | [MIT](LICENSE-MIT) |
+| Clients and everything else | `crates/winseat-proto`, `crates/winseat-probe`, `crates/winseat-panel`, `clients/`, `plugins/`, `tests/`, `docs/`, other files | [MIT](LICENSE-MIT) |
 
 What this means in practice:
 
@@ -20,3 +20,7 @@ What this means in practice:
   license: see [COMMERCIAL.md](COMMERCIAL.md).
 
 Each Cargo crate and the Python package declare their license in their manifest.
+
+The panel (`crates/winseat-panel`) is built with [Slint](https://slint.dev), used under the Slint
+Royalty-free Desktop license; the attribution it asks for is in the panel's About view ("i" in
+its title strip).

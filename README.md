@@ -198,8 +198,19 @@ folder (`%LOCALAPPDATA%\Winseat`, `~/.local/state/winseat` on Linux and macOS), 
 The first that answers wins; otherwise "no running winseatd found; start it with
 `winseatd serve`".
 
-The same overview as a small window that can stay on screen: `python -m winseat.panel [--top]`
-(Python client package; tkinter only). Click `agent | auto | you` on a row to hand that app over.
+### Panel
+
+The same overview as a small window that can stay on screen: `winseat-panel [--top]`, a binary
+next to winseatd (in the release zip / tarball; from source `cargo build --release -p
+winseat-panel`). Click `agent | auto | you` on a row to hand that app over. It finds winseatd the
+same way (`--port`, `--token-file`, `--token` only together with `--port`) and shows "winseatd not
+running" while there is none. Made to stay on screen for hours: dim colours on black, the content
+shifts by 1-2 px every 3 minutes and dims to half after a quiet minute (back at once on a change
+or when the pointer is over it). Drag its title strip to move it; the position is remembered in
+`panel.json` next to the token files. `--top` keeps it above other windows.
+
+The panel is built with [Slint](https://slint.dev) under the Slint Royalty-free Desktop license;
+its About view (the "i" in the title strip) shows the version, "Made with Slint" and the license.
 
 ## Linux
 
@@ -304,8 +315,10 @@ See [BUILDING.md](BUILDING.md). Short version: Rust (stable) + MSVC build tools,
 Free for developers and enthusiasts; companies that ship it in a closed product buy a license.
 
 - **Core** (the hook, `winseat`, `winseatd`, the macOS launcher): [AGPL-3.0](LICENSE-AGPL).
-- **Everything that talks to it** (protocol, Python client, Claude Code plugin, docs, tests):
-  [MIT](LICENSE-MIT), so you can embed a Winseat client in any program.
+- **Everything that talks to it** (protocol, Python client, `winseat-panel`, Claude Code plugin,
+  docs, tests): [MIT](LICENSE-MIT), so you can embed a Winseat client in any program. The panel
+  uses [Slint](https://slint.dev) under the Slint Royalty-free Desktop license (attribution in
+  its About view).
 - **Commercial license** for using the core in a closed product without the AGPL terms:
   see [COMMERCIAL.md](COMMERCIAL.md).
 

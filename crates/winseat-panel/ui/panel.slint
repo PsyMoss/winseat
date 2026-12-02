@@ -1,0 +1,429 @@
+// Winseat panel. Approved design (same as the earlier tkinter panel): black, dim colours,
+// nothing filled or animated, made to stay on screen for hours.
+//
+// Colours:  border #141d20  divider #1c2528  name #8ea6a5  faint #46595b  value #62797a
+//           accent #3d6a5f  you #7fa898  you-line #4b7d70  dot #2f5d52
+//
+// Burn-in care (driven from Rust): `ox`/`oy` shift the content by 0-2 px every 3 minutes;
+// `quiet` dims everything to half (opacity over black = blend toward black) unless the
+// pointer is over the window.
+
+export struct PartData {
+    label: string,
+    value: string,
+}
+
+export struct RowData {
+    app-id: string,
+    name: string,
+    rtl: bool,
+    file: string,
+    counters: [PartData],
+    hint: bool,
+    // chosen switch label: "agent", "auto", "you" or ""
+    owner: string,
+}
+
+// A glyph in the title strip: "i", "–", "×".
+component Glyph inherits Rectangle {
+    in property <string> glyph;
+    callback clicked;
+    width: 18px;
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+    Text {
+        width: parent.width;
+        height: parent.height;
+        text: root.glyph;
+        font-size: 13px;
+        color: ta.has-hover ? #8ea6a5 : #46595b;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+// A clickable piece of text (the Slint link in About).
+component Link inherits Rectangle {
+    in property <string> label;
+    callback clicked;
+    width: t.preferred-width;
+    t := Text {
+        x: 0px;
+        height: parent.height;
+        text: root.label;
+        font-size: 11px;
+        color: ta.has-hover ? #8ea6a5 : #62797a;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// One word of the owner switch: plain text, the chosen one with a 1 px underline.
+component OwnerItem inherits Rectangle {
+    in property <string> label;
+    in property <bool> chosen;
+    in property <bool> you;
+    callback clicked;
+    // 4 px of click area on each side of the word.
+    width: t.preferred-width + 8px;
+    t := Text {
+        x: 4px;
+        y: (parent.height - self.height) / 2;
+        width: self.preferred-width;
+        height: self.preferred-height;
+        text: root.label;
+        font-size: 11px;
+        color: !root.chosen ? #46595b : (root.you ? #7fa898 : #8ea6a5);
+    }
+    if root.chosen: Rectangle {
+        x: t.x;
+        y: t.y + t.height + 1px;
+        width: t.width;
+        height: 1px;
+        background: root.you ? #4b7d70 : #3d6a5f;
+    }
+    TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+component AppRow inherits Rectangle {
+    in property <RowData> data;
+    in property <string> mono;
+    // width of one monospace character
+    in property <length> ch;
+    in property <int> ox;
+    callback set-owner(string, string);
+
+    VerticalLayout {
+        padding-left: 12px + root.ox * 1px;
+        padding-right: 12px - root.ox * 1px;
+        padding-top: 10px;
+        padding-bottom: 10px;
+        spacing: 0px;
+
+        HorizontalLayout {
+            spacing: 0px;
+            Text {
+                text: root.data.name;
+                font-size: 13px;
+                color: #8ea6a5;
+                overflow: elide;
+                horizontal-stretch: 1;
+                horizontal-alignment: root.data.rtl ? TextHorizontalAlignment.right : TextHorizontalAlignment.left;
+                vertical-alignment: center;
+            }
+            Rectangle {
+                width: 16px;
+            }
+            if root.data.owner == "agent": HorizontalLayout {
+                spacing: 0px;
+                Text {
+                    text: "■";
+                    font-size: 11px;
+                    color: #3d6a5f;
+                    vertical-alignment: center;
+                    horizontal-stretch: 0;
+                }
+                Rectangle {
+                    width: 6px;
+                }
+            }
+            OwnerItem {
+                label: "agent";
+                chosen: root.data.owner == "agent";
+                clicked => { root.set-owner(root.data.app-id, "agent"); }
+            }
+            Text {
+                text: "|";
+                font-size: 11px;
+                color: #46595b;
+                vertical-alignment: center;
+                horizontal-stretch: 0;
+            }
+            OwnerItem {
+                label: "auto";
+                chosen: root.data.owner == "auto";
+                clicked => { root.set-owner(root.data.app-id, "auto"); }
+            }
+            Text {
+                text: "|";
+                font-size: 11px;
+                color: #46595b;
+                vertical-alignment: center;
+                horizontal-stretch: 0;
+            }
+            OwnerItem {
+                label: "you";
+                you: true;
+                chosen: root.data.owner == "you";
+                clicked => { root.set-owner(root.data.app-id, "you"); }
+            }
+        }
+
+        Rectangle {
+            height: 4px;
+        }
+
+        Text {
+            text: root.data.file;
+            font-size: 11px;
+            color: #46595b;
+            overflow: elide;
+        }
+
+        Rectangle {
+            height: 2px;
+        }
+
+        HorizontalLayout {
+            spacing: 3 * root.ch;
+            alignment: start;
+            for p in root.data.counters: HorizontalLayout {
+                spacing: root.ch;
+                Text {
+                    text: p.label;
+                    font-family: root.mono;
+                    font-size: 11px;
+                    color: #46595b;
+                }
+                Text {
+                    text: p.value;
+                    font-family: root.mono;
+                    font-size: 11px;
+                    color: #62797a;
+                }
+            }
+            if root.data.hint: Text {
+                text: "yours until you leave";
+                font-family: root.mono;
+                font-size: 11px;
+                color: #3d6a5f;
+            }
+        }
+    }
+}
+
+export component PanelWindow inherits Window {
+    in property <[RowData]> rows;
+    in property <bool> running;
+    in property <string> windows-text;
+    in property <string> devices-text;
+    in property <string> address-text;
+    in property <int> ox;
+    in property <int> oy;
+    in property <bool> quiet;
+    in property <bool> top;
+    in property <string> mono-font: "monospace";
+    in property <string> version;
+    in-out property <bool> about;
+    out property <bool> hovering: hover.has-hover;
+
+    callback set-owner(string, string);
+    callback drag-by(length, length);
+    callback drag-done();
+    callback minimize();
+    callback close-panel();
+    callback open-slint();
+
+    private property <length> ch: measure.preferred-width;
+    private property <float> shade: root.quiet && !hover.has-hover ? 0.5 : 1.0;
+
+    title: "Winseat";
+    icon: @image-url("../../../packaging/icon/winseat-64.png");
+    no-frame: true;
+    always-on-top: root.top;
+    background: #000000;
+    width: 440px;
+    height: body.preferred-height;
+
+    // Width of one monospace character, for the gaps of the counters line.
+    measure := Text {
+        visible: false;
+        text: "0";
+        font-family: root.mono-font;
+        font-size: 11px;
+    }
+
+    // Covers everything, so `has-hover` is true while the pointer is anywhere over the panel.
+    hover := TouchArea {
+        Rectangle {
+            opacity: root.shade;
+            body := VerticalLayout {
+                padding-top: root.oy * 1px;
+                padding-bottom: (2 - root.oy) * 1px;
+                spacing: 0px;
+
+                // Title strip (drag to move the window).
+                Rectangle {
+                    height: 32px;
+                    TouchArea {
+                        moved => {
+                            if (self.pressed) {
+                                root.drag-by(self.mouse-x - self.pressed-x, self.mouse-y - self.pressed-y);
+                            }
+                        }
+                        pointer-event(e) => {
+                            if (e.kind == PointerEventKind.up) {
+                                root.drag-done();
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        padding-left: 12px + root.ox * 1px;
+                        padding-right: 6px - root.ox * 1px;
+                        spacing: 8px;
+                        Rectangle {
+                            width: 6px;
+                            Rectangle {
+                                x: 0px;
+                                y: (parent.height - 6px) / 2;
+                                width: 6px;
+                                height: 6px;
+                                border-radius: 3px;
+                                background: #2f5d52;
+                            }
+                        }
+                        Text {
+                            text: "Winseat";
+                            font-size: 13px;
+                            color: #8ea6a5;
+                            vertical-alignment: center;
+                            horizontal-stretch: 0;
+                        }
+                        Rectangle {
+                            horizontal-stretch: 1;
+                        }
+                        Text {
+                            text: root.running ? root.windows-text : "";
+                            font-size: 11px;
+                            color: #46595b;
+                            vertical-alignment: center;
+                            horizontal-stretch: 0;
+                        }
+                        HorizontalLayout {
+                            spacing: 0px;
+                            Glyph {
+                                glyph: "i";
+                                clicked => { root.about = !root.about; }
+                            }
+                            Glyph {
+                                glyph: "–";
+                                clicked => { root.minimize(); }
+                            }
+                            Glyph {
+                                glyph: "×";
+                                clicked => { root.close-panel(); }
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    height: 1px;
+                    background: #1c2528;
+                }
+
+                if root.about: VerticalLayout {
+                    padding-left: 12px + root.ox * 1px;
+                    padding-right: 12px - root.ox * 1px;
+                    padding-top: 12px;
+                    padding-bottom: 12px;
+                    spacing: 4px;
+                    Text {
+                        text: "Winseat panel " + root.version;
+                        font-size: 13px;
+                        color: #8ea6a5;
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            text: "Made with Slint";
+                            font-size: 11px;
+                            color: #46595b;
+                            horizontal-stretch: 0;
+                        }
+                        Link {
+                            label: "https://slint.dev";
+                            clicked => { root.open-slint(); }
+                        }
+                        Rectangle {
+                            horizontal-stretch: 1;
+                        }
+                    }
+                    Text {
+                        text: "MIT license (LICENSE-MIT). Slint: Royalty-free Desktop license.";
+                        font-size: 11px;
+                        color: #46595b;
+                        overflow: elide;
+                    }
+                }
+
+                if !root.about && !root.running: VerticalLayout {
+                    padding-left: 12px + root.ox * 1px;
+                    padding-right: 12px - root.ox * 1px;
+                    padding-top: 12px;
+                    padding-bottom: 12px;
+                    Text {
+                        text: "winseatd not running";
+                        font-size: 11px;
+                        color: #46595b;
+                    }
+                }
+
+                if !root.about && root.running: VerticalLayout {
+                    spacing: 0px;
+                    for r in root.rows: VerticalLayout {
+                        spacing: 0px;
+                        AppRow {
+                            data: r;
+                            mono: root.mono-font;
+                            ch: root.ch;
+                            ox: root.ox;
+                            set-owner(app, owner) => { root.set-owner(app, owner); }
+                        }
+                        Rectangle {
+                            height: 1px;
+                            background: #1c2528;
+                        }
+                    }
+                }
+
+                // Footer.
+                HorizontalLayout {
+                    padding-left: 12px + root.ox * 1px;
+                    padding-right: 12px - root.ox * 1px;
+                    padding-top: 8px;
+                    padding-bottom: 12px;
+                    Text {
+                        text: root.running && !root.about ? root.devices-text : " ";
+                        font-size: 11px;
+                        color: #46595b;
+                        horizontal-stretch: 0;
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                    }
+                    Text {
+                        text: root.running && !root.about ? root.address-text : "";
+                        font-size: 11px;
+                        color: #46595b;
+                        horizontal-stretch: 0;
+                    }
+                }
+            }
+        }
+    }
+
+    // Outer border, above the content (it takes no input).
+    Rectangle {
+        border-width: 1px;
+        border-color: #141d20;
+        background: transparent;
+        opacity: root.shade;
+    }
+}

@@ -1,0 +1,25 @@
+[package]
+name = "winseat-panel"
+version = "0.1.1"
+edition = "2024"
+license = "MIT"
+description = "Winseat panel: a small window with every attached app, its owner switch and counters"
+build = "build.rs"
+
+[[bin]]
+name = "winseat-panel"
+path = "src/main.rs"
+
+# Slint under its Royalty-free Desktop license (attribution in the panel's About view and in
+# README.md). Talks to winseatd with its own small std-only HTTP client (src/daemon.rs): no
+# dependency on the winseatd crate, no async runtime.
+[dependencies]
+slint = "1"
+serde_json = "1"
+
+[build-dependencies]
+slint-build = "1"
+
+# The .exe icon (packaging/icon/winseat.ico), Windows builds only.
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"

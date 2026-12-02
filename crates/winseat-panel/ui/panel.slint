@@ -1,8 +1,8 @@
 // Winseat panel. Approved design (same as the earlier tkinter panel): black, dim colours,
 // nothing filled or animated, made to stay on screen for hours.
 //
-// Colours:  border #141d20  divider #1c2528  name #8ea6a5  faint #46595b  value #62797a
-//           accent #3d6a5f  you #7fa898  you-line #4b7d70  dot #2f5d52
+// Colours:  border #141d20  divider #1c2528  name #8ea6a5  faint #61797a  value #7a9192
+//           accent #55897b  you #7fa898  you-line #4b7d70  dot #2f5d52
 //
 // Burn-in care (driven from Rust): `ox`/`oy` shift the content by 0-2 px every 3 minutes;
 // `quiet` dims everything to half (opacity over black = blend toward black) unless the
@@ -37,7 +37,7 @@ component Glyph inherits Rectangle {
         height: parent.height;
         text: root.glyph;
         font-size: 13px;
-        color: ta.has-hover ? #8ea6a5 : #46595b;
+        color: ta.has-hover ? #8ea6a5 : #61797a;
         horizontal-alignment: center;
         vertical-alignment: center;
     }
@@ -53,7 +53,7 @@ component Link inherits Rectangle {
         height: parent.height;
         text: root.label;
         font-size: 11px;
-        color: ta.has-hover ? #8ea6a5 : #62797a;
+        color: ta.has-hover ? #8ea6a5 : #7a9192;
         vertical-alignment: center;
     }
     ta := TouchArea {
@@ -77,14 +77,14 @@ component OwnerItem inherits Rectangle {
         height: self.preferred-height;
         text: root.label;
         font-size: 11px;
-        color: !root.chosen ? #46595b : (root.you ? #7fa898 : #8ea6a5);
+        color: !root.chosen ? #61797a : (root.you ? #7fa898 : #8ea6a5);
     }
     if root.chosen: Rectangle {
         x: t.x;
         y: t.y + t.height + 1px;
         width: t.width;
         height: 1px;
-        background: root.you ? #4b7d70 : #3d6a5f;
+        background: root.you ? #4b7d70 : #55897b;
     }
     TouchArea {
         clicked => { root.clicked(); }
@@ -125,7 +125,7 @@ component AppRow inherits Rectangle {
                 Text {
                     text: "■";
                     font-size: 11px;
-                    color: #3d6a5f;
+                    color: #55897b;
                     vertical-alignment: center;
                     horizontal-stretch: 0;
                 }
@@ -141,7 +141,7 @@ component AppRow inherits Rectangle {
             Text {
                 text: "|";
                 font-size: 11px;
-                color: #46595b;
+                color: #61797a;
                 vertical-alignment: center;
                 horizontal-stretch: 0;
             }
@@ -153,7 +153,7 @@ component AppRow inherits Rectangle {
             Text {
                 text: "|";
                 font-size: 11px;
-                color: #46595b;
+                color: #61797a;
                 vertical-alignment: center;
                 horizontal-stretch: 0;
             }
@@ -172,7 +172,7 @@ component AppRow inherits Rectangle {
         Text {
             text: root.data.file;
             font-size: 11px;
-            color: #46595b;
+            color: #61797a;
             overflow: elide;
         }
 
@@ -189,20 +189,20 @@ component AppRow inherits Rectangle {
                     text: p.label;
                     font-family: root.mono;
                     font-size: 11px;
-                    color: #46595b;
+                    color: #61797a;
                 }
                 Text {
                     text: p.value;
                     font-family: root.mono;
                     font-size: 11px;
-                    color: #62797a;
+                    color: #7a9192;
                 }
             }
             if root.data.hint: Text {
                 text: "yours until you leave";
                 font-family: root.mono;
                 font-size: 11px;
-                color: #3d6a5f;
+                color: #55897b;
             }
         }
     }
@@ -231,7 +231,7 @@ export component PanelWindow inherits Window {
     callback open-slint();
 
     private property <length> ch: measure.preferred-width;
-    private property <float> shade: root.quiet && !hover.has-hover ? 0.5 : 1.0;
+    private property <float> shade: root.quiet && !hover.has-hover ? 0.7 : 1.0;
 
     title: "Winseat";
     icon: @image-url("../../../packaging/icon/winseat-64.png");
@@ -301,7 +301,7 @@ export component PanelWindow inherits Window {
                         Text {
                             text: root.running ? root.windows-text : "";
                             font-size: 11px;
-                            color: #46595b;
+                            color: #61797a;
                             vertical-alignment: center;
                             horizontal-stretch: 0;
                         }
@@ -344,7 +344,7 @@ export component PanelWindow inherits Window {
                         Text {
                             text: "Made with Slint";
                             font-size: 11px;
-                            color: #46595b;
+                            color: #61797a;
                             horizontal-stretch: 0;
                         }
                         Link {
@@ -358,7 +358,7 @@ export component PanelWindow inherits Window {
                     Text {
                         text: "MIT license (LICENSE-MIT). Slint: Royalty-free Desktop license.";
                         font-size: 11px;
-                        color: #46595b;
+                        color: #61797a;
                         overflow: elide;
                     }
                 }
@@ -371,7 +371,7 @@ export component PanelWindow inherits Window {
                     Text {
                         text: "winseatd not running";
                         font-size: 11px;
-                        color: #46595b;
+                        color: #61797a;
                     }
                 }
 
@@ -402,7 +402,7 @@ export component PanelWindow inherits Window {
                     Text {
                         text: root.running && !root.about ? root.devices-text : " ";
                         font-size: 11px;
-                        color: #46595b;
+                        color: #61797a;
                         horizontal-stretch: 0;
                     }
                     Rectangle {
@@ -411,7 +411,7 @@ export component PanelWindow inherits Window {
                     Text {
                         text: root.running && !root.about ? root.address-text : "";
                         font-size: 11px;
-                        color: #46595b;
+                        color: #61797a;
                         horizontal-stretch: 0;
                     }
                 }

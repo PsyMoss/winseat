@@ -15,7 +15,7 @@ pub const HINT: &str = "yours until you leave";
 /// Burn-in care: the content moves to the next offset every 3 minutes...
 pub const SHIFT_EVERY: Duration = Duration::from_secs(180);
 pub const OFFSETS: [(i32, i32); 6] = [(0, 0), (1, 0), (1, 1), (0, 1), (2, 1), (1, 2)];
-/// ...and dims to half after a minute without a change and without the pointer over it.
+/// ...and dims to 70 % after a minute without a change and without the pointer over it.
 pub const DIM_AFTER: Duration = Duration::from_secs(60);
 
 /// One app row.

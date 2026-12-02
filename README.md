@@ -205,7 +205,7 @@ next to winseatd (in the release zip / tarball; from source `cargo build --relea
 winseat-panel`). Click `agent | auto | you` on a row to hand that app over. It finds winseatd the
 same way (`--port`, `--token-file`, `--token` only together with `--port`) and shows "winseatd not
 running" while there is none. Made to stay on screen for hours: dim colours on black, the content
-shifts by 1-2 px every 3 minutes and dims to half after a quiet minute (back at once on a change
+shifts by 1-2 px every 3 minutes and dims to 70 % after a quiet minute (back at once on a change
 or when the pointer is over it). Drag its title strip to move it; the position is remembered in
 `panel.json` next to the token files. `--top` keeps it above other windows.
 

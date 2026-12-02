@@ -183,7 +183,6 @@ unsafe fn device_kind(this: *mut c_void) -> DevKind {
 
 // --- installation ------------------------------------------------------------------------------
 
-/// Hooks dinput.dll / dinput8.dll if they are loaded and not hooked yet. Cheap to call again.
 /// Loads dinput.dll and dinput8.dll (early injection, before the app does). A DLL that is
 /// missing is skipped; the app then cannot use it either.
 pub fn preload() {
@@ -199,6 +198,7 @@ pub fn preload() {
     }
 }
 
+/// Hooks dinput.dll / dinput8.dll if they are loaded and not hooked yet. Cheap to call again.
 pub fn install_loaded() {
     type HookFn = unsafe fn(HMODULE, bool) -> Result<(), String>;
     let dlls: [(&AtomicBool, &[u8], &str, HookFn); 2] = [

@@ -581,7 +581,19 @@ impl Core {
                 Pick::None => std::thread::sleep(LAUNCH_POLL),
             }
         };
-        let mut out = self.attach_pid(pid).with_context(|| format!("launched pid {launched}"))?;
+        let attached = self.attach_pid(pid);
+        if early && attached.as_ref().is_err_and(|e| crate::error::code_of(e) == Code::Denied) {
+            // Early injection checked only names and bundled files; the full check on the
+            // running app (its loaded modules) denied it. The hook is already inside, so end
+            // what we started instead of leaving it running.
+            for p in [pid, launched] {
+                if let Some(c) = close::running_created(p) {
+                    close::kill(p, c);
+                }
+            }
+            eprintln!("winseatd: early launch pid={launched} denied on attach; ended it");
+        }
+        let mut out = attached.with_context(|| format!("launched pid {launched}"))?;
         out.data.insert("launched_pid".into(), json!(launched));
         // What `detach {close: true}` may end later: the launched pid, the attached one and the
         // descendants seen so far, with their creation times.

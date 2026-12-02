@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "winseat"
-version = "0.1.0"
+version = "0.1.1"
 description = "Python client for Winseat: drive one Windows app (virtual mouse, keyboard, focus) over winseatd's HTTP API or the hook pipe."
 readme = "README.md"
 requires-python = ">=3.9"

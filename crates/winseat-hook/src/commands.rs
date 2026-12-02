@@ -5,9 +5,9 @@ use std::thread::sleep;
 use std::time::Duration;
 
 use winseat_proto::{self as proto, Button, Command, Key, MAX_HOLD_MS, Mode, Reply};
-use windows_sys::Win32::Foundation::{HWND, POINT};
+use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
 use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
-use windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW;
+use windows_sys::Win32::UI::WindowsAndMessaging::{GetClientRect, PostMessageW};
 
 use crate::{hooks, rawinput, state, window};
 
@@ -73,6 +73,21 @@ fn execute(cmd: Command) -> Reply {
             let gave = usize::try_from(h).is_ok_and(window::give_foreground_to);
             Reply::ok_with(format!("gave={}", gave as u8))
         }
+        Command::Map(Some(m)) => {
+            state::update(|s| s.set_map(Some(m)));
+            map_reply()
+        }
+        Command::Map(None) => map_reply(),
+        Command::MapOff => {
+            state::update(|s| s.set_map(None));
+            map_reply()
+        }
+        Command::GSync { x, y } => {
+            state::update(|s| s.sync_game(x, y));
+            gcursor_reply()
+        }
+        Command::GCursor => gcursor_reply(),
+        Command::Click { button: b, hold_ms } => click(b, hold_ms),
         input => with_window(|hwnd| input_command(hwnd, input)),
     }
 }
@@ -98,11 +113,7 @@ fn input_command(hwnd: usize, cmd: Command) {
         Command::Move { x, y } => move_to(hwnd, x, y),
         Command::Down(b) => button(hwnd, b, true),
         Command::Up(b) => button(hwnd, b, false),
-        Command::Click { button: b, hold_ms } => {
-            button(hwnd, b, true);
-            hold(hold_ms);
-            button(hwnd, b, false);
-        }
+        Command::GMove { x, y } => game_move_to(hwnd, x as f64, y as f64),
         Command::KeyDown(k) => key(hwnd, k, true),
         Command::KeyUp(k) => key(hwnd, k, false),
         Command::Tap { key: k, hold_ms } => {
@@ -176,23 +187,114 @@ fn make_lparam(x: i32, y: i32) -> isize {
     (((y as u16 as u32) << 16) | (x as u16 as u32)) as isize
 }
 
+fn client_size(hwnd: usize) -> (i32, i32) {
+    let mut rc = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    unsafe { GetClientRect(hwnd as HWND, &mut rc) };
+    (rc.right - rc.left, rc.bottom - rc.top)
+}
+
+/// `move x y` (client pixels): DirectInput gets the motion that brings the game's cursor to the
+/// matching game point, measured from where the game's cursor really is.
 fn move_to(hwnd: usize, x: i32, y: i32) {
+    let (cw, ch) = client_size(hwnd);
+    let target = state::lock().client_to_game(x, y, cw, ch);
+    move_both(hwnd, x, y, target);
+}
+
+/// `gmove x y` (game pixels).
+fn game_move_to(hwnd: usize, gx: f64, gy: f64) {
+    let (cw, ch) = client_size(hwnd);
+    let (x, y) = state::lock().game_to_client(gx, gy, cw, ch);
+    move_both(hwnd, x, y, (gx, gy));
+}
+
+/// Moves the virtual cursor to client (x, y) and the game's cursor to game point `target`.
+fn move_both(hwnd: usize, x: i32, y: i32, target: (f64, f64)) {
     let (dx, dy, mk, post_msgs) = state::update(|s| {
         let (dx, dy) = (x - s.x, y - s.y);
+        // Only while the agent has the game: the person's own motion moves it otherwise, and
+        // queued motion would make the cursor jump at the hand-back.
+        if s.is_bot() {
+            s.motion_to_game(target.0, target.1);
+        }
         s.x = x;
         s.y = y;
-        if dx != 0 {
-            s.push_mouse_event(state::DIMOFS_X, dx as u32);
-        }
-        if dy != 0 {
-            s.push_mouse_event(state::DIMOFS_Y, dy as u32);
-        }
         (dx, dy, s.mk_flags(), s.is_bot() && s.opts.post_messages)
     });
     if post_msgs {
         post(hwnd, WM_MOUSEMOVE, mk, make_lparam(x, y));
     }
     rawinput::send_mouse(dx, dy, 0);
+}
+
+/// `click` / `gclick`: press, hold, release. For games that read the mouse through
+/// DirectInput, each step also waits (up to 300 ms) until the game has read it, so a click is
+/// not lost while the game is busy; the reply then says `delivered`.
+fn click(b: Button, hold_ms: u32) -> Reply {
+    let hwnd = {
+        let s = state::lock();
+        if s.detached {
+            return Reply::err("detached");
+        }
+        if s.hwnd == 0 {
+            return Reply::err("game window not found yet");
+        }
+        s.hwnd
+    };
+    let r0 = state::lock().di_reads;
+    button(hwnd, b, true);
+    hold(hold_ms);
+    let down_read = wait_read(r0);
+    let r1 = state::lock().di_reads;
+    button(hwnd, b, false);
+    let up_read = wait_read(r1);
+    if down_read && up_read { Reply::ok_with("delivered") } else { Reply::ok() }
+}
+
+/// Waits until the game made a DirectInput mouse read after `since` (only for games that
+/// read it at all and while the agent has the game). True when it did.
+fn wait_read(since: u32) -> bool {
+    const MAX: Duration = Duration::from_millis(300);
+    let reads_at_all = |s: &state::State| s.di_reads != 0 && s.is_bot();
+    if !reads_at_all(&state::lock()) {
+        return false;
+    }
+    let start = std::time::Instant::now();
+    loop {
+        if state::lock().di_reads != since {
+            return true;
+        }
+        if start.elapsed() >= MAX {
+            return false;
+        }
+        sleep(Duration::from_millis(2));
+    }
+}
+
+/// `map` reply: `off <client_w> <client_h>` or
+/// `<game_w> <game_h> <client_w> <client_h> <scale> <off_x> <off_y> <gain_percent>`.
+fn map_reply() -> Reply {
+    let (map, hwnd) = {
+        let s = state::lock();
+        (s.map, s.hwnd)
+    };
+    let (cw, ch) = if hwnd != 0 { client_size(hwnd) } else { (0, 0) };
+    match map {
+        None => Reply::ok_with(format!("off {cw} {ch}")),
+        Some(m) => {
+            let (k, ox, oy) = if cw > 0 && ch > 0 { state::fit(m, cw, ch) } else { (1.0, 0.0, 0.0) };
+            Reply::ok_with(format!("{} {} {cw} {ch} {k:.4} {ox:.1} {oy:.1} {}", m.w, m.h, m.gain_pct))
+        }
+    }
+}
+
+/// `gcursor` reply: `<x> <y>` in game pixels.
+fn gcursor_reply() -> Reply {
+    let s = state::lock();
+    if !s.g_known {
+        return Reply::err("game cursor unknown yet (send map, gsync or a move first)");
+    }
+    Reply::ok_with(format!("{} {}", s.gx.round() as i32, s.gy.round() as i32))
 }
 
 fn button(hwnd: usize, b: Button, down: bool) {

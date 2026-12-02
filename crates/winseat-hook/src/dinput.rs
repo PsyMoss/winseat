@@ -388,14 +388,33 @@ extern "system" fn hk_get_device_state<const N: usize>(
     let real = move || unsafe { orig::<GetDeviceStateFn>(&GET_DEVICE_STATE.tramp[N])(this, cb, data) };
     guard(real, move || {
         if !state::bot_active() || data.is_null() || cb == 0 {
-            return real();
+            let hr = real();
+            // The person has the game: follow its cursor with their real motion, so the agent
+            // later continues from where they left it.
+            if hr >= 0 && !data.is_null() && cb >= 8 && unsafe { device_kind(this) } == DevKind::Mouse {
+                let (dx, dy) = unsafe {
+                    let b = data as *const u8;
+                    ((b as *const i32).read_unaligned(), (b.add(4) as *const i32).read_unaligned())
+                };
+                if dx != 0 || dy != 0 {
+                    state::lock().track_real(dx, dy);
+                }
+            }
+            return hr;
         }
         let kind = unsafe { device_kind(this) };
         let buf = data as *mut u8;
         match kind {
             DevKind::Mouse => {
+                // A relative mouse keeps adding up real motion until it is read. Read (and drop)
+                // it here, or everything the person did while the agent had the game would
+                // surface at once when they take it back, and the cursor would jump.
+                let mut scratch = [0u8; 64];
+                let n = (cb as usize).min(scratch.len()) as u32;
+                let _ = unsafe { orig::<GetDeviceStateFn>(&GET_DEVICE_STATE.tramp[N])(this, n, scratch.as_mut_ptr().cast()) };
                 let (dx, dy, dz, buttons) = {
                     let mut s = state::lock();
+                    s.di_reads = s.di_reads.wrapping_add(1);
                     let (dx, dy) = s.take_di_delta();
                     let dz = s.take_di_wheel();
                     (dx, dy, dz, s.buttons)
@@ -443,13 +462,38 @@ extern "system" fn hk_get_device_data<const N: usize>(
     let real = move || unsafe { orig::<GetDeviceDataFn>(tramp)(this, cb_object, rgdod, in_out, flags) };
     guard(real, move || {
         if !state::bot_active() || in_out.is_null() {
-            return real();
+            let hr = real();
+            if hr >= 0 && flags & DIGDD_PEEK == 0 && !rgdod.is_null() && !in_out.is_null() && cb_object >= 16
+                && unsafe { device_kind(this) } == DevKind::Mouse
+            {
+                // Same as GetDeviceState: follow the person's motion.
+                let (mut dx, mut dy) = (0i32, 0i32);
+                unsafe {
+                    for i in 0..*in_out as usize {
+                        let rec = rgdod.add(i * cb_object as usize) as *const u32;
+                        let (ofs, data) = (rec.read_unaligned(), rec.add(1).read_unaligned() as i32);
+                        if ofs == state::DIMOFS_X {
+                            dx = dx.saturating_add(data);
+                        } else if ofs == state::DIMOFS_Y {
+                            dy = dy.saturating_add(data);
+                        }
+                    }
+                }
+                if dx != 0 || dy != 0 {
+                    state::lock().track_real(dx, dy);
+                }
+            }
+            return hr;
         }
         let kind = unsafe { device_kind(this) };
         if kind == DevKind::Other {
             return real();
         }
         let peek = flags & DIGDD_PEEK != 0;
+        if kind == DevKind::Mouse && !peek {
+            let mut s = state::lock();
+            s.di_reads = s.di_reads.wrapping_add(1);
+        }
         unsafe {
             if !rgdod.is_null() && (cb_object as usize) < 16 {
                 return DIERR_INVALIDPARAM;

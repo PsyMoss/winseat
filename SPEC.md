@@ -28,9 +28,10 @@ once; commands from all clients run one at a time, so a hold is never interleave
 
 ```
 mode bot|human|auto          # see Modes
-move <x> <y>                 # virtual cursor to client-area pixel x,y
+move <x> <y>                 # virtual cursor to client-area pixel x,y (see Game coordinates)
 down|up left|right|middle    # button at the current virtual position
-click left|right [hold_ms]   # down, hold (default 120 ms), up
+click left|right [hold_ms]   # down, hold (default 120 ms), up; `ok delivered` = the game read it
+gclick left|right [hold_ms]  # same as click (after gmove)
 key_down|key_up <key>        # name (a..z, 0..9, f1..f12, esc, enter, shift, ...), vk:<n> or dik:<n>
 tap <key> [hold_ms]          # key_down, hold (default 120 ms), key_up
 char U+<hex>                 # one Unicode character as WM_CHAR (surrogate pairs for non-BMP)
@@ -41,6 +42,11 @@ set <name> 0|1               # options: post_messages, post_char, raw_input
 detach | attach              # restore / re-enable all hooks and the window proc
 focus_to <hex hwnd>          # if this process owns the real foreground, activate hwnd (another
                              # process's window) with the original SetForegroundWindow: ok gave=1|0
+map <game_w> <game_h> [gain] # game's logical size (e.g. 640 480) and mouse speed in % (default 100)
+map | map off                # show the mapping / drop it: ok <gw> <gh> <cw> <ch> <scale> <ox> <oy> <gain>
+gmove <x> <y>                # virtual cursor to GAME pixel x,y
+gcursor                      # where the game's cursor is, in game pixels: ok <x> <y>
+gsync <x> <y>                # the game's cursor is really at x,y (e.g. read by a game script)
 ```
 
 Newer commands answer `err unknown command` on older hooks, so clients can detect them.
@@ -55,6 +61,31 @@ Features that work "while a key is held" need `key_down`, a wait, the screenshot
 * `human` — everything passes through, as if Winseat were not there.
 * `auto` (default) — `bot`, but a person clicking into the app while it is foreground takes it
   (`human`); when it stops being foreground it goes back to `bot`.
+
+Guarantee in `bot` (and in `auto` while the agent has the app): the person's physical mouse and
+keyboard never reach the app (window messages, Raw Input and DirectInput all carry only virtual
+input), and the real cursor is never moved, also when the app's window has focus.
+
+## Game coordinates (DirectInput mouse motion)
+
+Old games read the mouse through DirectInput as motion ("moved 5 right") and add it up to their
+own cursor. The hook keeps a copy of that cursor: it adds every motion the game reads, the
+agent's and, while the person has the game, the person's. A virtual move sends the game the
+difference between the target and that cursor, so:
+
+* hand-overs between the person and the agent never make the cursor jump: each continues from
+  where the game's cursor really is; real motion made while the agent had the game is dropped,
+  not delivered later in one burst;
+* with `map <game_w> <game_h>`, a picture stretched into a bigger window (or onto a 150 %
+  monitor) is handled by winseat: `move` takes client pixels of the visible picture, `gmove`
+  takes game pixels, and the game's cursor lands where the person's real mouse would put it.
+  The picture is fitted into the client area keeping its aspect (bars are skipped). `gain` is the
+  game's own mouse speed, if it is not 100 %.
+
+`map` starts the tracked cursor at the picture's center; `gsync` corrects it when the game's
+real cursor is known. Without `map`, `move` works in client pixels 1:1, as before. `click`
+waits (up to 300 ms per step) until a DirectInput game has read the press and the release, so a
+click is not lost while the game is busy, and answers `ok delivered`.
 
 ## What the hook intercepts (in `bot` mode; pass-through in `human`)
 

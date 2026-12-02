@@ -98,10 +98,36 @@ Every pointer call takes `space="px"` (client-area pixels, the default) or `spac
 | `wait_idle(app_id, timeout_ms=None, quiet_ms=None)` | `wait_idle` |
 | `list_devices(kind=None, free_only=None)`, `claim_device(device_id=None, kind=None, agent=None)` | device pool |
 | `release_device(lease_id)`, `bind_device(lease_id, app_id)`, `heartbeat(lease_id)` | device pool |
+| `status()` → dict | `status` (every app with owner and counters, devices, daemon) |
 | `tools()` | `GET /v1/tools` |
 | `call(tool, args=None, **kwargs)` → dict | anything else / newer tools |
 
 Input calls also take `device_id=`. Arguments that are `None` are not sent.
+
+## Finding a running winseatd
+
+```python
+found = winseat.discover()          # like `winseatd status`: 47800, then token files, newest first
+print(found.port, found.status["apps"])
+found.client.set_owner("app-1234", "auto")
+```
+
+`discover(port=None, token=None, token_file=None)`; raises `WinseatError` with code
+`not_running` when no winseatd answers.
+
+## Panel
+
+```
+python -m winseat.panel [--top] [--port N] [--token-file PATH]
+```
+
+A small window (tkinter, stdlib) with every attached app: name, exe and bitness, counters
+(`act/s`, `queue`, `clicks` read/sent, game `cursor`) and an `agent | auto | you` switch per app
+that calls `set_owner`. Refreshes every second; shows "winseatd not running" and keeps trying when
+there is none. Made to stay on screen: dim colours on black, the content shifts by 1-2 px every 3
+minutes, and everything dims to half after a minute without changes (back at once on any change
+or when the mouse is over it). `--top` keeps it above other windows; its position is remembered
+in `panel.json` next to the token files.
 
 ## Errors
 

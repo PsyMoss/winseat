@@ -84,6 +84,7 @@ app, else an error); it does not change where the input goes (see above).
 | `set_owner` | `app_id, owner` (`agent`/`human`/`auto`) | ok |
 | `state` | `app_id` | `{owner, cursor, buttons, focus_faked, alive, backend}` |
 | `wait_idle` | `app_id, timeout_ms?, quiet_ms?` | ok when the window stopped changing (for animations) and the agent owns the app |
+| `status` | — | every app with owner and counters, the device pool, the daemon (see [status](#status)) |
 
 Every input call returns after the app had time to see it (one frame, ~50 ms) and reports
 `refused` if the human currently owns the app — agents never fight the person.
@@ -101,6 +102,36 @@ Every input call returns after the app had time to see it (one frame, ~50 ms) an
   pauses (Windows: `hold_ms` per typed key + `delay_ms` between characters; Linux/macOS: only
   `delay_ms`); a double `click` at most 60 s of holds. Longer → `bad_request` (split the call or
   lower `hold_ms`/`delay_ms`).
+
+### status
+
+An overview for people and panels (`winseatd status`, `python -m winseat.panel`). No arguments.
+
+```json
+{"ok": true,
+ "apps": [{"app_id": "app-4321", "pid": 4321, "exe": "heroes3.exe", "title": "Heroes III", "bits": 32,
+           "backend": "hook", "owner": "auto", "owner_now": "human", "actions_per_s": 4.2, "queue": 0,
+           "clicks": 128, "clicks_delivered": 128, "game_cursor": [320, 240], "busy": false}],
+ "devices": {"mice": 1, "keyboards": 1},
+ "daemon": {"port": 47800, "pid": 5120, "version": "0.1.1"}}
+```
+
+| field | meaning |
+|---|---|
+| `exe`, `title`, `bits` | executable file name, main window title (as-is, never reordered), 32/64; `null` when not known (Linux and macOS report none of them yet) |
+| `owner` | the configured owner, named as `set_owner` takes it: `agent` (hook mode `bot`), `auto` or `human`. Linux and macOS: always `agent` |
+| `owner_now` | who has the app right now: `agent` or `human`. In `auto` it is `human` while the person has the window (the same rule that makes input calls `refused`) |
+| `actions_per_s` | input calls (`move`, `click`, `drag`, `scroll`, `key`, `tap`, `key_down`, `key_up`, `type_text`) started in the last 5 s, per second, one decimal |
+| `queue` | input calls waiting for this app's call lock (calls in flight minus the one running) |
+| `clicks`, `clicks_delivered` | `click` presses sent (a double click counts 2), and those the hook answered `ok delivered` (a DirectInput game read the press and the release). Elsewhere `clicks_delivered` stays 0 |
+| `game_cursor` | `[x, y]` from the hook's `gcursor` (the game's own cursor, game pixels); `null` when the hook does not know it yet, or is older and answers `err unknown command` |
+| `busy` | the app's pipe was in the middle of a command (say a click with a long hold), so `owner`, `owner_now` and `game_cursor` are the last values seen instead of fresh ones; `status` never waits behind an input call |
+| `error` | only when the app could not be asked (it exited, the pipe broke): `owner`, `owner_now` and `game_cursor` are then `null` |
+| `devices` | how many virtual mice and keyboards the pool has |
+| `daemon` | `port` of the HTTP door (`null` under `winseatd mcp`), `pid`, `version` |
+
+The counters live in winseatd (per app, reset on `detach`), not in the hook. Cost per call: one
+`state` and one `gcursor` round trip per Windows app; nothing for Linux and macOS apps.
 
 ### Closing a launched app
 
@@ -141,7 +172,11 @@ each with its creation time. A process may be ended only if:
 ```
 winseatd [serve] [--port 47800|0] [--token T | --token-file PATH | --no-token] [--ready-file PATH] [--dll PATH]
 winseatd mcp [--dll PATH]
+winseatd status [--json] | watch [--interval-ms 1000] | owner <app_id|pid|title> <agent|auto|you>
 ```
+
+The last line are clients of a winseatd that already runs (see README, "Command line"); they
+find it on their own, or take `--port` / `--token-file` / `--token` / `--no-token`.
 
 | flag | meaning |
 |---|---|
@@ -228,6 +263,7 @@ reversed (control characters become spaces).
 | `detach` | done — releases what the agent holds (keys pressed with `key_down`, buttons down per `state`), sets `mode human`, then drops winseatd's connection and device bindings; the hook stays loaded (other clients may use it). The same release runs for every app when winseatd exits (normal exit, `--parent-pid`, Ctrl+C / console close). `close: true` also ends a launched app, see [Closing a launched app](#closing-a-launched-app) |
 | process identity | `attach` records the process creation time (`GetProcessTimes`); every pipe command and every screenshot checks it first; a mismatch (the app exited, its pid reused) → `not_found` "the app exited". Attaching the same pid again replaces such an entry. The pipe is opened only if `GetNamedPipeServerProcessId` is the app's pid ("pipe is not served by pid N" otherwise); the hook creates it for the current user and SYSTEM only, local clients only, and does not serve a name another process already owns |
 | `list_apps` | done (extra) |
+| `status` | done — see [status](#status). Windows: the pipe is only used when it is free (`try_lock`); otherwise the last owner seen (every `state` round trip updates it) with `busy: true` |
 | `screenshot` | done — `PrintWindow(PW_RENDERFULLCONTENT)` of the window, client area cut out; never focuses. PNG only (`jpeg` → error), `max_side` downscale, returns `{width,height,scale,client_width,client_height}`; HTTP adds `mime_type` + `data` (base64), MCP returns `image` content. `grid` overlay: not yet. Minimized windows → error |
 | `move` / `click` / `drag` | done — `space: px` (default) or `grid` (0..1000 of the client area, converted in winseatd). `click`: `x,y` optional, `button`, `double`, `hold_ms`. A move is followed by a 50 ms settle before pressing |
 | `scroll` | done — `app_id, x?, y?, space, amount, horizontal?`: moves to `x,y` (both or neither; 50 ms settle), then one pipe `wheel amount*120` (`h` when horizontal). `amount` = notches, non-zero, -100..100; positive = up/away (horizontal: right). Delivered as `WM_MOUSEWHEEL`/`WM_MOUSEHWHEEL`, Raw Input `RI_MOUSE_(H)WHEEL`, DirectInput `lZ` + `DIMOFS_Z` (vertical only). Returns `{amount, delta, horizontal, x, y}` |

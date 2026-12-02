@@ -168,6 +168,39 @@ RTL titles keep their logical order; nothing is reversed). `type_text` takes any
 (Hebrew, Russian, emoji, mixed with English and digits) and sends it in logical order: ASCII as
 key presses, everything else as `WM_CHAR`. `scroll` drives the mouse wheel.
 
+### Command line
+
+Three commands ask a winseatd that is already running (`winseatd serve`) what it is doing:
+
+```
+winseatd status            # one table of the attached apps
+winseatd status --json     # the raw `status` reply (API.md, "status")
+winseatd watch             # the same table, refreshed every second until Ctrl+C (--interval-ms N)
+winseatd owner Heroes you  # hand an app over: agent, auto or you
+```
+
+```
+APP       PID   BITS  OWNER  ACT/S  QUEUE  CLICKS   CURSOR   TITLE
+app-4321  4321  32    agent  4.2    0      128/128  320,240  Heroes of Might and Magic III
+app-5120  5120  64    auto*  0.0    0      0/0      -        Notepad
+mice 1  keyboards 1  winseatd 0.1.1 on 127.0.0.1:47800  (* = you have it now)
+```
+
+OWNER is the configured owner (`agent`, `auto`, `you`); `*` means the person has the app right
+now. ACT/S counts input calls per second over the last 5 s, QUEUE the calls waiting for that app,
+CLICKS the clicks the game is known to have read / all clicks, CURSOR the game's own cursor
+(when the hook knows it). `owner` takes an app_id, a pid or part of the title; when the title
+matches several apps it lists them and changes nothing.
+
+No flags needed to find winseatd: `--port` / `--token-file` (or `--token`, `--no-token`) when
+given; else port 47800 with its token file; else the other `token-<port>.txt` files in the token
+folder (`%LOCALAPPDATA%\Winseat`, `~/.local/state/winseat` on Linux and macOS), newest first.
+The first that answers wins; otherwise "no running winseatd found; start it with
+`winseatd serve`".
+
+The same overview as a small window that can stay on screen: `python -m winseat.panel [--top]`
+(Python client package; tkinter only). Click `agent | auto | you` on a row to hand that app over.
+
 ## Linux
 
 The same winseatd, HTTP/MCP API, error codes and Python package run on Linux (Wayland), so an

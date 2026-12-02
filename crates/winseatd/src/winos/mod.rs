@@ -10,7 +10,7 @@ mod launch;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, TryLockError};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use winseat_core::win;
 use winseat_proto::{Button, Command, Key, Mode, Reply, StateInfo};
 
-use crate::backend::{AppOps, Ownership};
+use crate::backend::{AppOps, Info, Live, Ownership, owner_of_mode, parse_xy, says_delivered};
 use crate::capture::RgbImage;
 use crate::error::{Code, CodeExt, coded, coded_with};
 use crate::owned::LaunchRecord;
@@ -74,6 +74,8 @@ pub struct App {
     held_keys: Mutex<Vec<Key>>,
     /// Set when winseatd started the app with `launch`: what `detach {close: true}` may end.
     launch: Mutex<Option<LaunchRecord>>,
+    /// Last owner and game cursor seen, for `status` while the pipe is busy with a long command.
+    last_live: Mutex<Live>,
 }
 
 impl App {
@@ -86,6 +88,7 @@ impl App {
             conn: Mutex::new(None),
             held_keys: Mutex::new(Vec::new()),
             launch: Mutex::new(None),
+            last_live: Mutex::new(Live { owner: "agent", owner_now: "agent", ..Live::default() }),
         }
     }
 
@@ -132,10 +135,9 @@ impl App {
         }
     }
 
-    /// Send one raw line, return the raw reply line.
-    fn send_raw(&self, line: &str) -> Result<String> {
+    /// Send one raw line on `conn` (the locked connection), return the raw reply line.
+    fn send_raw(&self, conn: &mut Option<File>, line: &str) -> Result<String> {
         let name = win::live_pipe_name(self.pid).unwrap_or_else(|| win::pipe_name(self.pid));
-        let mut conn = lock(&self.conn);
         // A broken old connection fails on write; reconnect once. A failure while reading means
         // the command may have run, so it is not repeated.
         let mut attempt = 0;
@@ -168,8 +170,14 @@ impl App {
     /// Send a command (after checking the process is still the attached one); `ok [data]` →
     /// Ok(data), `err reason` → Err. Keeps `held_keys` up to date.
     fn cmd(&self, c: Command) -> Result<Option<String>> {
+        let mut conn = lock(&self.conn);
+        self.cmd_on(&mut conn, c)
+    }
+
+    /// [`App::cmd`] on a connection the caller has already locked.
+    fn cmd_on(&self, conn: &mut Option<File>, c: Command) -> Result<Option<String>> {
         self.verify()?;
-        let raw = self.send_raw(&c.to_string()).code(Code::PipeFailed);
+        let raw = self.send_raw(conn, &c.to_string()).code(Code::PipeFailed);
         // A key_up that may have reached the hook counts as released (never retried forever).
         if let Command::KeyUp(k) = c {
             lock(&self.held_keys).retain(|h| *h != k);
@@ -190,8 +198,19 @@ impl App {
     }
 
     fn hook_state(&self) -> Result<StateInfo> {
-        let data = self.cmd(Command::State)?.unwrap_or_default();
-        StateInfo::parse(&data).map_err(|e| coded(Code::Internal, format!("bad state reply: {e}")))
+        let mut conn = lock(&self.conn);
+        self.state_on(&mut conn)
+    }
+
+    /// `state` on a locked connection. Every answer also refreshes the owner `status` reports
+    /// while the pipe is busy.
+    fn state_on(&self, conn: &mut Option<File>) -> Result<StateInfo> {
+        let data = self.cmd_on(conn, Command::State)?.unwrap_or_default();
+        let st = StateInfo::parse(&data).map_err(|e| coded(Code::Internal, format!("bad state reply: {e}")))?;
+        let mut last = lock(&self.last_live);
+        last.owner = owner_of_mode(st.mode.as_str());
+        last.owner_now = if human_has_it(&st) { "human" } else { "agent" };
+        Ok(st)
     }
 
     /// The app's main window: the one the hook reports in `state`, else the largest visible
@@ -263,7 +282,12 @@ impl AppOps for App {
     }
 
     fn click(&self, button: Button, hold_ms: u32) -> Result<()> {
-        self.cmd(Command::Click { button, hold_ms }).map(|_| ())
+        self.click_delivered(button, hold_ms).map(|_| ())
+    }
+
+    fn click_delivered(&self, button: Button, hold_ms: u32) -> Result<bool> {
+        let data = self.cmd(Command::Click { button, hold_ms })?;
+        Ok(says_delivered(data.as_deref()))
     }
 
     fn wheel(&self, amount: i64, horizontal: bool) -> Result<()> {
@@ -326,6 +350,43 @@ impl AppOps for App {
             "hwnd": hwnd,
             "size": size.map(|(w, h)| json!({ "width": w, "height": h })),
         }))
+    }
+
+    /// `state` + `gcursor` in one go, only if the pipe is free: a click with a long hold or a
+    /// slow command keeps it locked, and `status` must not wait for that (last known values,
+    /// `busy: true`). An older hook answers `gcursor` with `err unknown command`: no cursor.
+    fn live(&self) -> Result<Live> {
+        self.verify()?;
+        let mut conn = match self.conn.try_lock() {
+            Ok(g) => g,
+            Err(TryLockError::Poisoned(e)) => e.into_inner(),
+            Err(TryLockError::WouldBlock) => {
+                return Ok(Live { busy: true, ..lock(&self.last_live).clone() });
+            }
+        };
+        self.state_on(&mut conn)?;
+        let cursor = self.cmd_on(&mut conn, Command::GCursor).ok().and_then(|d| parse_xy(d.as_deref()));
+        drop(conn);
+        let mut last = lock(&self.last_live);
+        last.game_cursor = cursor;
+        Ok(last.clone())
+    }
+
+    /// Exe file name, bitness and the title of the main window (the one picked earlier, else
+    /// the largest), without asking the hook.
+    fn info(&self) -> Info {
+        let hwnd = *lock(&self.hwnd);
+        let windows = win::top_level_windows();
+        let title = windows
+            .iter()
+            .find(|w| hwnd != 0 && w.hwnd == hwnd)
+            .or_else(|| windows.iter().filter(|w| w.pid == self.pid).max_by_key(|w| area(w.hwnd)))
+            .map(|w| w.title.clone());
+        Info {
+            exe: winutil::process_exe(self.pid).map(|p| winutil::file_name(&p).to_string()),
+            title,
+            bits: win::process_is_64(self.pid).ok().map(win::bits),
+        }
     }
 
     /// Detach / winseatd exit: release held keys and buttons, then `mode human`, so the app is
@@ -904,6 +965,10 @@ mod tests {
         assert!(!human_has_it(&st(Mode::Auto, false, 0)));
         assert_eq!(owner_name(&st(Mode::Auto, false, 1)), "human");
         assert_eq!(owner_name(&st(Mode::Auto, true, 1)), "agent");
+        // `status` names the configured mode the way set_owner takes it.
+        for (mode, api) in [(Mode::Bot, "agent"), (Mode::Auto, "auto"), (Mode::Human, "human")] {
+            assert_eq!(owner_of_mode(mode.as_str()), api);
+        }
     }
 
     #[test]

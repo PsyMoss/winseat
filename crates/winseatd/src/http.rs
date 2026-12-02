@@ -344,7 +344,7 @@ pub fn browser_guard(method: &str, headers: &[(String, String)], port: u16) -> O
 
 /// Answer one connection (one request). Order: head (10 s) → browser guard → token → body
 /// (10 s) → tool → reply (write timeout 10 s).
-fn handle(core: &Core, token: Option<&str>, port: u16, mut s: TcpStream) {
+pub(crate) fn handle(core: &Core, token: Option<&str>, port: u16, mut s: TcpStream) {
     let _ = s.set_nonblocking(false);
     let _ = s.set_nodelay(true);
     let _ = s.set_write_timeout(Some(WRITE_TIMEOUT));

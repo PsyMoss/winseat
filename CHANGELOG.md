@@ -3,6 +3,23 @@
 All notable changes. Versions follow [Semantic Versioning](https://semver.org); before 1.0 the API
 may still change between minor versions.
 
+## Unreleased
+
+- `status` tool (HTTP `POST /v1/status` and MCP): every attached app with exe, title, bits,
+  backend, the configured owner (`agent` / `auto` / `human`) and who has it right now, input
+  calls per second, calls waiting, clicks and clicks the game read (`ok delivered`), and the
+  game's cursor (`gcursor`); plus the device pool and the daemon's port, pid and version. Cheap:
+  it never waits behind an input call (`busy: true` with the last known owner instead).
+- Command line: `winseatd status [--json]` prints one table of the apps, `winseatd watch`
+  refreshes it in place, `winseatd owner <app_id|pid|title> <agent|auto|you>` hands an app over.
+  They find the running winseatd on their own (port 47800, then the other token files, newest
+  first).
+- Panel: `python -m winseat.panel [--top]`, a small tkinter window with every app, its owner
+  switch (`agent | auto | you`) and counters. Dim colours on black for a panel that stays on
+  screen for hours: the content shifts by 1-2 px every 3 minutes and dims after a quiet minute.
+  The Python package gets `winseat.discover()` (same daemon discovery as the command line) and
+  `Client.status()`.
+
 ## 0.1.1 (2026-12-03)
 
 Patch: old DirectInput games.

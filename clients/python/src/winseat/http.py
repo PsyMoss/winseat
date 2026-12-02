@@ -189,6 +189,12 @@ class Client:
         reply = self.call("list_apps")
         return list(reply.get("apps", []))
 
+    def status(self) -> Dict[str, Any]:
+        """Overview: ``{apps: [{app_id, pid, exe, title, bits, backend, owner, owner_now,
+        actions_per_s, queue, clicks, clicks_delivered, game_cursor, busy}], devices: {mice,
+        keyboards}, daemon: {port, pid, version}}``."""
+        return self.call("status")
+
     def attach(
         self,
         pid: Optional[int] = None,

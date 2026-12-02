@@ -91,6 +91,12 @@ fn run() {
         }
         hooks::end_batch();
     }
+    if std::env::var_os("WINSEAT_EARLY").is_some() {
+        // Early injection (`launch {early: true}`): the app is frozen until our pipe is up, and it
+        // has not loaded DirectInput yet. Load it now, so the hooks are in before its first
+        // DirectInput call (its cooperative level is then forced to background, non-exclusive).
+        dinput::preload();
+    }
     dinput::install_loaded();
     pipe::spawn();
 

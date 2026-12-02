@@ -131,10 +131,24 @@ mod sys {
     /// Inject into `pid` (of the other bitness) by running `helper inject --pid <pid>` without
     /// a console window, then wait for the hook's pipe. The helper runs the deny check again.
     pub fn inject_via_helper(pid: u32, helper: &Path) -> Result<()> {
+        run_helper(pid, helper, false)
+    }
+
+    /// [`inject_via_helper`] for a process created suspended (`inject --early`).
+    pub fn inject_via_helper_early(pid: u32, helper: &Path) -> Result<()> {
+        run_helper(pid, helper, true)
+    }
+
+    fn run_helper(pid: u32, helper: &Path, early: bool) -> Result<()> {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let pid_s = pid.to_string();
+        let mut args = vec!["inject", "--pid", pid_s.as_str()];
+        if early {
+            args.push("--early");
+        }
         let out = std::process::Command::new(helper)
-            .args(["inject", "--pid", &pid.to_string()])
+            .args(&args)
             .creation_flags(CREATE_NO_WINDOW)
             .output()
             .with_context(|| format!("cannot run {}", helper.display()))?;

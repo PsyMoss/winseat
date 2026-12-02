@@ -205,6 +205,29 @@ mod sys {
             None => Ok(exe),
         }
     }
+
+    /// [`check_process`] for a process that was just created suspended (early injection): its
+    /// modules cannot be listed yet, so only the names and elevation are checked here. The caller
+    /// runs the full check again once the process runs.
+    pub fn check_process_early(p: &Process) -> std::result::Result<String, Refusal> {
+        let pid = p.pid();
+        if pid == std::process::id() {
+            return Err(Refusal::Denied("that is the running winseat process itself".into()));
+        }
+        let Some(path) = p.exe_path() else {
+            return Err(Refusal::NotFound(format!("cannot query process {pid} (does it exist?)")));
+        };
+        if let Some(r) = super::deny_reason(&path, &[], &user_deny_list()) {
+            return Err(Refusal::Denied(r));
+        }
+        if !self_elevated() && p.is_elevated() != Some(false) {
+            return Err(Refusal::Denied(format!(
+                "{} runs elevated (administrator) or its token cannot be read, and winseat does not",
+                file_name(&path)
+            )));
+        }
+        Ok(file_name(&path).to_string())
+    }
 }
 
 #[cfg(test)]

@@ -5,9 +5,10 @@ use std::os::windows::ffi::OsStrExt;
 
 use anyhow::Result;
 use windows_sys::Win32::Foundation::CloseHandle;
+use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::System::Threading::{
-    CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, CreateProcessW, PROCESS_INFORMATION, STARTF_USESHOWWINDOW,
-    STARTUPINFOW,
+    CREATE_NO_WINDOW, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessW, PROCESS_INFORMATION,
+    ResumeThread, STARTF_USESHOWWINDOW, STARTUPINFOW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, LSFW_LOCK, LSFW_UNLOCK, LockSetForegroundWindow, SW_SHOWNOACTIVATE,
@@ -67,10 +68,34 @@ fn env_block(over: &[(String, String)]) -> Vec<u16> {
     block
 }
 
+/// The main thread of a process started suspended (`launch {early: true}`). It is resumed by
+/// [`Suspended::resume`] or, whatever happens, on drop: a process is never left frozen.
+pub struct Suspended(HANDLE);
+
+// SAFETY: a thread handle is a kernel object reference, usable from any thread.
+unsafe impl Send for Suspended {}
+
+impl Suspended {
+    pub fn resume(self) {}
+}
+
+impl Drop for Suspended {
+    fn drop(&mut self) {
+        unsafe {
+            if ResumeThread(self.0) == u32::MAX {
+                eprintln!("winseatd: ResumeThread failed: {}", std::io::Error::last_os_error());
+            }
+            CloseHandle(self.0);
+        }
+    }
+}
+
 /// Start `spec` without activating it (SW_SHOWNOACTIVATE) and without a console window.
 /// Returns the new pid and its creation time (read on the process handle, so it names this very
 /// process even if it exits at once).
-pub fn spawn(spec: &LaunchSpec) -> Result<(u32, Option<u64>)> {
+/// With `suspended`, the main thread does not run until the returned [`Suspended`] is resumed
+/// or dropped (early injection: the hook loads before the app's first instruction).
+pub fn spawn(spec: &LaunchSpec, suspended: bool) -> Result<(u32, Option<u64>, Option<Suspended>)> {
     const ERROR_FILE_NOT_FOUND: i32 = 2;
     const ERROR_PATH_NOT_FOUND: i32 = 3;
     const ERROR_ELEVATION_REQUIRED: i32 = 740;
@@ -97,7 +122,7 @@ pub fn spawn(spec: &LaunchSpec) -> Result<(u32, Option<u64>)> {
             std::ptr::null(),
             std::ptr::null(),
             0,
-            CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
+            CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | if suspended { CREATE_SUSPENDED } else { 0 },
             env_ptr,
             cwd_ptr,
             &si,
@@ -114,9 +139,12 @@ pub fn spawn(spec: &LaunchSpec) -> Result<(u32, Option<u64>)> {
         return Err(coded(code, format!("cannot start {:?}: {e}", spec.argv[0])));
     }
     let created = super::close::handle_created(pi.hProcess);
-    unsafe {
-        CloseHandle(pi.hThread);
-        CloseHandle(pi.hProcess);
-    }
-    Ok((pi.dwProcessId, created))
+    unsafe { CloseHandle(pi.hProcess) };
+    let main = if suspended {
+        Some(Suspended(pi.hThread))
+    } else {
+        unsafe { CloseHandle(pi.hThread) };
+        None
+    };
+    Ok((pi.dwProcessId, created, main))
 }

@@ -43,6 +43,29 @@ component Glyph inherits Rectangle {
     }
 }
 
+// The compact / full toggle: a small chevron drawn with lines (no font glyph needed).
+component Chevron inherits Rectangle {
+    in property <bool> open;
+    callback clicked;
+    width: 18px;
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+    Path {
+        x: (parent.width - 8px) / 2;
+        y: (parent.height - 8px) / 2;
+        width: 8px;
+        height: 8px;
+        viewbox-width: 8;
+        viewbox-height: 8;
+        // open: pointing down (full list); closed: pointing right (compact).
+        commands: root.open ? "M 1 2.5 L 4 5.5 L 7 2.5" : "M 2.5 1 L 5.5 4 L 2.5 7";
+        stroke: ta.has-hover ? #8ea6a5 : #61797a;
+        stroke-width: 1.3px;
+        fill: transparent;
+    }
+}
+
 // A clickable piece of text (the Slint link in About).
 component Link inherits Rectangle {
     in property <string> label;
@@ -88,6 +111,66 @@ component OwnerItem inherits Rectangle {
     }
     TouchArea {
         clicked => { root.clicked(); }
+    }
+}
+
+// Compact view of one window: the name in a 10-letter box (it slides to show the rest while the
+// pointer is over it, when it is longer) and the owner switch.
+component CompactRow inherits Rectangle {
+    in property <RowData> data;
+    in property <int> ox;
+    callback set-owner(string, string);
+    height: 30px;
+
+    HorizontalLayout {
+        padding-left: 12px + root.ox * 1px;
+        padding-right: 12px - root.ox * 1px;
+        spacing: 0px;
+        name-box := Rectangle {
+            // about 10 letters at 12 px
+            width: 78px;
+            clip: true;
+            name-touch := TouchArea { }
+            name := Text {
+                y: (parent.height - self.height) / 2;
+                text: root.data.name;
+                font-size: 12px;
+                color: #8ea6a5;
+                // Slide left by the hidden part while hovered; back when the pointer leaves.
+                x: name-touch.has-hover && self.preferred-width > name-box.width
+                    ? name-box.width - self.preferred-width : 0px;
+                animate x {
+                    duration: name-touch.has-hover ? max(800ms, (self.preferred-width - name-box.width) / 1px * 60ms) : 300ms;
+                    easing: linear;
+                }
+            }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        if root.data.owner == "agent": Text {
+            text: "■";
+            font-size: 10px;
+            color: #55897b;
+            vertical-alignment: center;
+        }
+        if root.data.owner == "agent": Rectangle { width: 6px; }
+        OwnerItem {
+            label: "agent";
+            chosen: root.data.owner == "agent";
+            clicked => { root.set-owner(root.data.app-id, "agent"); }
+        }
+        Text { text: "|"; font-size: 11px; color: #61797a; vertical-alignment: center; }
+        OwnerItem {
+            label: "auto";
+            chosen: root.data.owner == "auto";
+            clicked => { root.set-owner(root.data.app-id, "auto"); }
+        }
+        Text { text: "|"; font-size: 11px; color: #61797a; vertical-alignment: center; }
+        OwnerItem {
+            label: "you";
+            you: true;
+            chosen: root.data.owner == "you";
+            clicked => { root.set-owner(root.data.app-id, "you"); }
+        }
     }
 }
 
@@ -217,10 +300,16 @@ export component PanelWindow inherits Window {
     in property <int> ox;
     in property <int> oy;
     in property <bool> quiet;
-    in property <bool> top;
+    // Pinned above other windows; "pin" in the title strip toggles it.
+    in-out property <bool> top;
     in property <string> mono-font: "monospace";
     in property <string> version;
     in-out property <bool> about;
+    // Collapsed to the mouse icon (the "–" glyph); a click on the icon opens the panel again.
+    in-out property <bool> mini;
+    // Compact list: one line per window (name and owner switch); the arrow toggles it.
+    in-out property <bool> compact;
+    in property <string> devices-short;
     out property <bool> hovering: hover.has-hover;
 
     callback set-owner(string, string);
@@ -237,9 +326,10 @@ export component PanelWindow inherits Window {
     icon: @image-url("../../../packaging/icon/winseat-64.png");
     no-frame: true;
     always-on-top: root.top;
-    background: #000000;
-    width: 440px;
-    height: body.preferred-height;
+    // Transparent window: the panel draws its own rounded black card, 90 % opaque.
+    background: transparent;
+    width: root.mini ? 48px : 440px;
+    height: root.mini ? 48px : body.preferred-height;
 
     // Width of one monospace character, for the gaps of the counters line.
     measure := Text {
@@ -251,8 +341,15 @@ export component PanelWindow inherits Window {
 
     // Covers everything, so `has-hover` is true while the pointer is anywhere over the panel.
     hover := TouchArea {
+        visible: !root.mini;
         Rectangle {
-            opacity: root.shade;
+            background: #000000;
+            border-radius: 10px;
+            // A thin visible rim along the rounded edge (drawn by the card itself, antialiased).
+            border-width: 1px;
+            border-color: #26363b;
+            clip: true;
+            opacity: 0.9 * root.shade;
             body := VerticalLayout {
                 padding-top: root.oy * 1px;
                 padding-bottom: (2 - root.oy) * 1px;
@@ -307,13 +404,37 @@ export component PanelWindow inherits Window {
                         }
                         HorizontalLayout {
                             spacing: 0px;
+                            Chevron {
+                                open: !root.compact;
+                                clicked => { root.compact = !root.compact; }
+                            }
+                            Rectangle {
+                                width: pin-text.preferred-width + 10px;
+                                pin-text := Text {
+                                    text: "pin";
+                                    font-size: 11px;
+                                    color: root.top ? #8ea6a5 : (pin-touch.has-hover ? #8ea6a5 : #61797a);
+                                    vertical-alignment: center;
+                                    height: parent.height;
+                                }
+                                if root.top: Rectangle {
+                                    x: pin-text.x;
+                                    y: (parent.height + pin-text.preferred-height) / 2;
+                                    width: pin-text.preferred-width;
+                                    height: 1px;
+                                    background: #55897b;
+                                }
+                                pin-touch := TouchArea {
+                                    clicked => { root.top = !root.top; }
+                                }
+                            }
                             Glyph {
                                 glyph: "i";
                                 clicked => { root.about = !root.about; }
                             }
                             Glyph {
                                 glyph: "–";
-                                clicked => { root.minimize(); }
+                                clicked => { root.about = false; root.mini = true; root.minimize(); }
                             }
                             Glyph {
                                 glyph: "×";
@@ -379,7 +500,12 @@ export component PanelWindow inherits Window {
                     spacing: 0px;
                     for r in root.rows: VerticalLayout {
                         spacing: 0px;
-                        AppRow {
+                        if root.compact: CompactRow {
+                            data: r;
+                            ox: root.ox;
+                            set-owner(app, owner) => { root.set-owner(app, owner); }
+                        }
+                        if !root.compact: AppRow {
                             data: r;
                             mono: root.mono-font;
                             ch: root.ch;
@@ -400,7 +526,7 @@ export component PanelWindow inherits Window {
                     padding-top: 8px;
                     padding-bottom: 12px;
                     Text {
-                        text: root.running && !root.about ? root.devices-text : " ";
+                        text: root.running && !root.about ? (root.compact ? root.devices-short : root.devices-text) : " ";
                         font-size: 11px;
                         color: #61797a;
                         horizontal-stretch: 0;
@@ -421,9 +547,57 @@ export component PanelWindow inherits Window {
 
     // Outer border, above the content (it takes no input).
     Rectangle {
+        visible: !root.mini;
         border-width: 1px;
-        border-color: #141d20;
+        border-radius: 10px;
+        border-color: #26363b;
         background: transparent;
-        opacity: root.shade;
+        opacity: 0.9 * root.shade;
+    }
+
+    // Collapsed: just the mouse icon (rounded), with a live dot while winseatd answers.
+    // Drag it to move; a click without dragging opens the panel again.
+    if root.mini: Rectangle {
+        width: 48px;
+        height: 48px;
+        border-radius: 11px;
+        clip: true;
+        opacity: 0.9;
+        Image {
+            width: 48px;
+            height: 48px;
+            source: @image-url("../../../packaging/icon/winseat-64.png");
+        }
+        Rectangle {
+            x: 34px;
+            y: 34px;
+            width: 7px;
+            height: 7px;
+            border-radius: 3.5px;
+            background: root.running ? #5f9a8c : #1f2a2c;
+        }
+        mini-touch := TouchArea {
+            property <bool> dragged;
+            moved => {
+                if (self.pressed && (abs(self.mouse-x - self.pressed-x) > 3px || abs(self.mouse-y - self.pressed-y) > 3px)) {
+                    self.dragged = true;
+                }
+                if (self.pressed && self.dragged) {
+                    root.drag-by(self.mouse-x - self.pressed-x, self.mouse-y - self.pressed-y);
+                }
+            }
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down) {
+                    self.dragged = false;
+                }
+                if (e.kind == PointerEventKind.up) {
+                    if (self.dragged) {
+                        root.drag-done();
+                    } else {
+                        root.mini = false;
+                    }
+                }
+            }
+        }
     }
 }

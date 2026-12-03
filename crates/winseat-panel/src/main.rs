@@ -157,14 +157,8 @@ fn run(args: Args) -> Result<(), slint::PlatformError> {
     };
     ui.on_drag_done(save.clone());
 
-    ui.on_minimize({
-        let weak = ui.as_weak();
-        move || {
-            if let Some(ui) = weak.upgrade() {
-                ui.window().set_minimized(true);
-            }
-        }
-    });
+    // "–" collapses the panel to the mouse icon in the .slint itself (`mini`); nothing to do here.
+    ui.on_minimize(|| {});
 
     ui.on_close_panel({
         let weak = ui.as_weak();
@@ -272,6 +266,7 @@ fn apply(ui: &PanelWindow, shown: Option<view::PanelView>) {
     };
     ui.set_running(true);
     ui.set_windows_text(v.windows.into());
+    ui.set_devices_short(v.devices_short.into());
     ui.set_devices_text(v.devices.into());
     ui.set_address_text(v.address.into());
     set_rows(ui, v.rows.into_iter().map(row_data).collect());

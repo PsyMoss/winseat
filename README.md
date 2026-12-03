@@ -42,7 +42,10 @@ Details per OS: [BUILDING.md](BUILDING.md).
 [Releases](https://github.com/PsyMoss/winseat/releases) and follow
 [QUICKSTART.md](packaging/QUICKSTART.md). These builds are **not code-signed**: Windows may show
 SmartScreen ("More info → Run anyway") and macOS Gatekeeper (`xattr -dr com.apple.quarantine
-Winseat.app`). Signed builds will be added if enough users want them.
+Winseat.app`). Some antivirus programs may also flag the hook, because it works by loading a DLL
+into another app, which is exactly what Winseat is for. To check a download, compare its SHA256 with
+`SHA256SUMS` in the release (`Get-FileHash <file>` in PowerShell); the builds come from this
+repository's public release workflow. Signed builds will be added if enough users want them.
 
 ## How it works
 

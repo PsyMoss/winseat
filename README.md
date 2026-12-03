@@ -227,7 +227,8 @@ same way (`--port`, `--token-file`, `--token` only together with `--port`) and s
 running" while there is none. Made to stay on screen for hours: dim colours on black, the content
 shifts by 1-2 px every 3 minutes and dims to 70 % after a quiet minute (back at once on a change
 or when the pointer is over it). Drag its title strip to move it; the position is remembered in
-`panel.json` next to the token files. `--top` starts it pinned.
+`panel.json` next to the token files. `--top` starts it pinned. On Windows it also puts an icon in
+the system tray: click it to show or hide the panel, right-click for Quit; `x` hides to the tray.
 
 The panel is built with [Slint](https://slint.dev) under the Slint Royalty-free Desktop license;
 its About view (the "i" in the title strip) shows the version, "Made with Slint" and the license.

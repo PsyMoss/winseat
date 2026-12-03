@@ -11,6 +11,7 @@
 #![cfg_attr(all(windows, not(debug_assertions), not(test)), windows_subsystem = "windows")]
 
 mod daemon;
+mod tray;
 mod view;
 
 slint::include_modules!();
@@ -164,16 +165,48 @@ fn run(args: Args) -> Result<(), slint::PlatformError> {
     // "–" collapses the panel to the mouse icon in the .slint itself (`mini`); nothing to do here.
     ui.on_minimize(|| {});
 
+    // The tray icon (Windows): click toggles the window, the menu has Show/Hide and Quit. With it,
+    // "x" hides the panel to the tray; without it (other systems, or no icon) "x" quits.
+    let tray = tray::Tray::new();
+    let has_tray = tray.is_some();
     ui.on_close_panel({
         let weak = ui.as_weak();
+        let save = save.clone();
         move || {
             save();
             if let Some(ui) = weak.upgrade() {
                 let _ = ui.hide();
             }
-            let _ = slint::quit_event_loop();
+            if !has_tray {
+                let _ = slint::quit_event_loop();
+            }
         }
     });
+    let tray_timer = slint::Timer::default();
+    if let Some(tray) = tray {
+        tray_timer.start(slint::TimerMode::Repeated, Duration::from_millis(150), {
+            let weak = ui.as_weak();
+            move || {
+                let Some(ui) = weak.upgrade() else { return };
+                match tray.poll() {
+                    tray::Action::None => {}
+                    tray::Action::Toggle => {
+                        if ui.window().is_visible() {
+                            save();
+                            let _ = ui.hide();
+                        } else {
+                            let _ = ui.show();
+                        }
+                    }
+                    tray::Action::Quit => {
+                        save();
+                        let _ = ui.hide();
+                        let _ = slint::quit_event_loop();
+                    }
+                }
+            }
+        });
+    }
 
     ui.on_open_slint(open_slint_site);
 
@@ -208,7 +241,9 @@ fn run(args: Args) -> Result<(), slint::PlatformError> {
     };
     drop(poller); // detached: ends with the process
 
-    ui.run()
+    ui.show()?;
+    // Not `ui.run()`: with a tray icon the loop must outlive a hidden window.
+    slint::run_event_loop_until_quit()
 }
 
 /// Asks `status` every second (or at once after a `set_owner`), finds the daemon again when it

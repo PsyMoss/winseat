@@ -3,6 +3,11 @@
 All notable changes. Versions follow [Semantic Versioning](https://semver.org); before 1.0 the API
 may still change between minor versions.
 
+## Unreleased
+
+- `winseat-panel` (Windows): a system-tray icon. Click shows or hides the panel, the menu has Quit,
+  and `x` hides the panel to the tray.
+
 ## 0.2.0 (2026-12-03)
 
 Old DirectInput games, a status view, a panel and a beacon.

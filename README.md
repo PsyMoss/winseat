@@ -348,3 +348,5 @@ Free for developers and enthusiasts; companies that ship it in a closed product 
   see [COMMERCIAL.md](COMMERCIAL.md).
 
 Details: [LICENSING.md](LICENSING.md). Contributions need a one-time CLA ([CLA.md](CLA.md)).
+
+If Winseat helped you, you can support the next project on [Ko-fi](https://ko-fi.com/alexyp). Thank you!

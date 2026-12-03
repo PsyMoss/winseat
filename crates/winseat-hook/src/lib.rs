@@ -4,6 +4,7 @@
 //! opens the log, installs the API hooks, starts the pipe server, finds and subclasses the game
 //! window, then stays as a watcher (window re-creation, auto-mode hand-back, late dinput loads).
 
+mod beacon;
 mod commands;
 mod cursor;
 mod dinput;
@@ -122,6 +123,10 @@ fn attach_window(hwnd: usize) {
 
 /// One watcher tick (every 100 ms).
 fn watch(tick: u32) {
+    // The beacon beats once a second, also while detached (it then says so).
+    if tick % 10 == 0 {
+        beacon::beat();
+    }
     let (detached, hwnd, mode, auto_human) = {
         let s = state::lock();
         (s.detached, s.hwnd, s.mode, s.auto_human)

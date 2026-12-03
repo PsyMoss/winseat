@@ -470,7 +470,7 @@ mod tests {
             "apps": [
                 { "app_id": "app-4321", "pid": 4321, "bits": 32, "owner": "agent", "owner_now": "agent",
                   "actions_per_s": 4.2, "queue": 0, "clicks": 128, "clicks_delivered": 120,
-                  "game_cursor": [320, 240], "title": "Heroes" },
+                  "game_cursor": [320, 240], "title": "Retro" },
                 { "app_id": "app-77", "pid": 77, "bits": null, "owner": "auto", "owner_now": "human",
                   "actions_per_s": 0.0, "queue": 2, "clicks": 0, "clicks_delivered": 0,
                   "game_cursor": null, "title": "A very long window title that goes on and on and on" },
@@ -533,12 +533,12 @@ mod tests {
         let mut apps = sample()["apps"].as_array().unwrap().clone();
         assert_eq!(resolve_app(&apps, "app-77").unwrap(), "app-77");
         assert_eq!(resolve_app(&apps, "4321").unwrap(), "app-4321");
-        assert_eq!(resolve_app(&apps, "heroes").unwrap(), "app-4321");
+        assert_eq!(resolve_app(&apps, "retro").unwrap(), "app-4321");
         assert_eq!(resolve_app(&apps, "מחשבון").unwrap(), "app-9");
         assert!(resolve_app(&apps, "nothing like it").is_err());
         assert!(resolve_app(&apps, " ").is_err());
-        apps.push(json!({ "app_id": "app-5", "pid": 5, "title": "Heroes II" }));
-        let e = resolve_app(&apps, "heroes").unwrap_err().to_string();
+        apps.push(json!({ "app_id": "app-5", "pid": 5, "title": "Retro II" }));
+        let e = resolve_app(&apps, "retro").unwrap_err().to_string();
         assert!(e.contains("2 apps match") && e.contains("app-4321") && e.contains("app-5"), "{e}");
     }
 

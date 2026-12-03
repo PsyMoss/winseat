@@ -5,6 +5,11 @@ may still change between minor versions.
 
 ## Unreleased
 
+- Beacon: while the hook is loaded it keeps `Local\WinseatSynthetic-<pid>` (shared memory,
+  refreshed every second) saying that the process is driven by Winseat and whether the agent has
+  the input right now. Any program, a game or an anti-cheat included, can read it (SPEC.md,
+  "Beacon"). Winseat does not hide.
+
 - While the person has a DirectInput game with `map` set, its cursor follows their real pointer
   exactly, so the pointer and the game cursor no longer drift apart (one cursor on screen).
 
@@ -28,7 +33,7 @@ may still change between minor versions.
 Patch: old DirectInput games.
 
 - `launch {early: true}` (Windows): the app starts suspended and the hook loads before its first
-  instruction, so games that set up DirectInput at start (Fallout 2 and alike) run without the
+  instruction, so old games that set up DirectInput at start run without the
   foreground and read only virtual input. Anti-cheat files next to the exe are refused before
   injection; the app is ended if the full check denies it after start.
 - Hand-over without jumps: the hook tracks the game's own cursor (DirectInput motion), so the

@@ -109,7 +109,7 @@ An overview for people and panels (`winseatd status`, `python -m winseat.panel`)
 
 ```json
 {"ok": true,
- "apps": [{"app_id": "app-4321", "pid": 4321, "exe": "heroes3.exe", "title": "Heroes III", "bits": 32,
+ "apps": [{"app_id": "app-4321", "pid": 4321, "exe": "retro3.exe", "title": "Retro III", "bits": 32,
            "backend": "hook", "owner": "auto", "owner_now": "human", "actions_per_s": 4.2, "queue": 0,
            "clicks": 128, "clicks_delivered": 128, "game_cursor": [320, 240], "busy": false}],
  "devices": {"mice": 1, "keyboards": 1},
@@ -325,7 +325,7 @@ child; `launch` excludes pids that existed before the spawn.
    the started process keeps running (the error names `launched_pid`).
 
 **`early: true`** — for old DirectInput games that set up input in their first instructions
-(Fallout 2 and alike). With the default launch they configure DirectInput before the hook is in:
+(many late-1990s games). With the default launch they configure DirectInput before the hook is in:
 a foreground-only device then fails to acquire without the foreground ("Failure initializing
 input devices"), or a background one reads the owner's real mouse. With `early`:
 

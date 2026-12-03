@@ -237,7 +237,7 @@ mod tests {
 
     fn app() -> Value {
         json!({
-            "app_id": "app-4321", "pid": 4321, "exe": "heroes3.exe", "title": "Heroes III", "bits": 32,
+            "app_id": "app-4321", "pid": 4321, "exe": "retro3.exe", "title": "Retro III", "bits": 32,
             "backend": "hook", "owner": "auto", "owner_now": "human", "actions_per_s": 4.2, "queue": 0,
             "clicks": 128, "clicks_delivered": 128, "game_cursor": [320, 240], "busy": false
         })
@@ -251,9 +251,9 @@ mod tests {
     #[test]
     fn row_lines() {
         let r = row_view(&with(app(), "owner_now", json!("agent")));
-        assert_eq!(r.name, "Heroes III");
+        assert_eq!(r.name, "Retro III");
         assert!(!r.rtl);
-        assert_eq!(r.file, "heroes3.exe · 32-bit · hook");
+        assert_eq!(r.file, "retro3.exe · 32-bit · hook");
         assert_eq!(counters_text(&r.counters, r.hint), "act/s 4.2   queue 0   clicks 128/128   cursor 320 240");
         assert!(!r.hint);
         assert_eq!(r.owner, "auto");

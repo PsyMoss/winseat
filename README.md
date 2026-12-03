@@ -176,7 +176,7 @@ Three commands ask a winseatd that is already running (`winseatd serve`) what it
 winseatd status            # one table of the attached apps
 winseatd status --json     # the raw `status` reply (API.md, "status")
 winseatd watch             # the same table, refreshed every second until Ctrl+C (--interval-ms N)
-winseatd owner Heroes you  # hand an app over: agent, auto or you
+winseatd owner Chrome you  # hand an app over: agent, auto or you
 ```
 
 On a terminal the table uses the panel's dim blue-green colours (lost clicks in a warm tone);
@@ -303,6 +303,11 @@ module `winseat_hook.dll`, the named pipe `\\.\pipe\winseat-<pid>`, and on macOS
 `dev.winseat.Winseat`. A developer who does not want automated input in their game or app can
 detect these and refuse it; one who wants agents and tests to work can support it on purpose.
 Winseat itself refuses anti-cheat processes, elevated apps and password or UAC prompts.
+
+It also says what it is. While the hook is loaded it keeps a small shared-memory block,
+`Local\WinseatSynthetic-<pid>`, refreshed once a second: "this process is driven by Winseat, its
+input may be synthetic, the agent has it now (or not)". Any program can read it, nothing is sent
+to the app's windows (SPEC.md, "Beacon").
 
 For games that read raw key presses, a hardware path is planned: a small USB or Bluetooth device
 that the PC sees as a real keyboard, named as a Winseat device, so it is just as easy to recognise.

@@ -163,6 +163,21 @@ the first title"* — Claude calls `list_windows`, `attach`, `click`, `type_text
 Use the 64-bit `winseatd.exe`; it serves 32-bit apps too. Your own mouse, keyboard and focus are
 never used.
 
+### Use it from other AI tools
+Any tool that runs local (stdio) MCP servers can use winseatd. The command is always
+`<path to winseatd> mcp`; on Windows use the 64-bit `winseatd.exe`.
+
+| Tool | Add it with | Or in the config file |
+|---|---|---|
+| [OpenCode](https://opencode.ai/docs/mcp-servers/) | `opencode mcp add winseat --global -- "C:\path\winseatd.exe" mcp` | `~/.config/opencode/opencode.json`: `"mcp": {"servers": {"winseat": {"type": "local", "command": ["C:\\path\\winseatd.exe", "mcp"]}}}` |
+| [Codex CLI](https://learn.chatgpt.com/docs/extend/mcp?surface=cli) | `codex mcp add winseat -- "C:\path\winseatd.exe" mcp` | `~/.codex/config.toml`: `[mcp_servers.winseat]` `command = "C:\\path\\winseatd.exe"` `args = ["mcp"]` |
+| [VS Code (Copilot)](https://code.visualstudio.com/docs/copilot/chat/mcp-servers) | | `~/.copilot/mcp-config.json`: `{"mcpServers": {"winseat": {"type": "stdio", "command": "C:\\path\\winseatd.exe", "args": ["mcp"], "tools": ["*"]}}}` |
+| [Cline](https://docs.cline.bot/mcp/configuring-mcp-servers) | `cline mcp add winseat --yes -- "C:\path\winseatd.exe" mcp` | `cline_mcp_settings.json`: `{"mcpServers": {"winseat": {"command": "C:\\path\\winseatd.exe", "args": ["mcp"]}}}` |
+
+For OpenCode there is also a ready port of the skill and the `/winseat-test` and
+`/winseat-setup` commands: see [integrations/opencode](integrations/opencode). ChatGPT in the
+browser cannot start local programs; it needs a remote MCP server, which Winseat does not offer yet.
+
 Window titles are passed through as Unicode exactly as Windows reports them (Hebrew and other
 RTL titles keep their logical order; nothing is reversed). `type_text` takes any Unicode text
 (Hebrew, Russian, emoji, mixed with English and digits) and sends it in logical order: ASCII as

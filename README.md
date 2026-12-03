@@ -179,6 +179,10 @@ winseatd watch             # the same table, refreshed every second until Ctrl+C
 winseatd owner Heroes you  # hand an app over: agent, auto or you
 ```
 
+On a terminal the table uses the panel's dim blue-green colours (lost clicks in a warm tone);
+piped or redirected output stays plain text. `NO_COLOR` turns colours off, `--color
+auto|always|never` picks by hand.
+
 ```
 APP       PID   BITS  OWNER  ACT/S  QUEUE  CLICKS   CURSOR   TITLE
 app-4321  4321  32    agent  4.2    0      128/128  320,240  Heroes of Might and Magic III

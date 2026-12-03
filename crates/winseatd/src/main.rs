@@ -180,11 +180,17 @@ enum Cmd {
         /// Print the raw `status` JSON instead.
         #[arg(long)]
         json: bool,
+        /// Colours: auto (terminal only, off with NO_COLOR), always, never.
+        #[arg(long, default_value = "auto")]
+        color: String,
     },
     /// The status table, refreshed in place until Ctrl+C.
     Watch {
         #[arg(long, default_value_t = 1000)]
         interval_ms: u64,
+        /// Colours: auto (terminal only, off with NO_COLOR), always, never.
+        #[arg(long, default_value = "auto")]
+        color: String,
     },
     /// Who drives an app: agent, auto, or you (the person).
     Owner {
@@ -204,8 +210,10 @@ fn run_client(cli: &Cli) -> Option<Result<()>> {
         no_token: cli.no_token,
     };
     match &cli.cmd {
-        Some(Cmd::Status { json }) => Some(cli::status(&g, *json)),
-        Some(Cmd::Watch { interval_ms }) => Some(cli::watch(&g, std::time::Duration::from_millis(*interval_ms))),
+        Some(Cmd::Status { json, color }) => Some(cli::use_color(color).and_then(|c| cli::status(&g, *json, c))),
+        Some(Cmd::Watch { interval_ms, color }) => Some(
+            cli::use_color(color).and_then(|c| cli::watch(&g, std::time::Duration::from_millis(*interval_ms), c)),
+        ),
         Some(Cmd::Owner { app, owner }) => Some(cli::owner(&g, app, owner)),
         None | Some(Cmd::Serve) | Some(Cmd::Mcp) => None,
     }

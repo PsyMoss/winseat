@@ -211,7 +211,43 @@ fn cell(v: &Value) -> String {
 
 /// The `status` reply as a plain ASCII table (the title is the last column, so a right-to-left
 /// title cannot push the other columns around; it is also wrapped in bidi isolates).
+#[cfg(test)]
 pub fn format_table(status: &Value) -> String {
+    format_table_colored(status, false)
+}
+
+/// The panel's palette (dim blue-green on black; see crates/winseat-panel/ui/panel.slint).
+const FAINT: (u8, u8, u8) = (0x61, 0x79, 0x7a);
+const VALUE: (u8, u8, u8) = (0x7a, 0x91, 0x92);
+const NAME: (u8, u8, u8) = (0x8e, 0xa6, 0xa5);
+const ACCENT: (u8, u8, u8) = (0x55, 0x89, 0x7b);
+const YOU: (u8, u8, u8) = (0x7f, 0xa8, 0x98);
+/// Lost clicks: the one warm colour, so a problem stands out.
+const LOST: (u8, u8, u8) = (0xb0, 0x7a, 0x6a);
+
+/// `s` in a 24-bit terminal colour.
+fn paint(s: &str, (r, g, b): (u8, u8, u8)) -> String {
+    format!("\x1b[38;2;{r};{g};{b}m{s}\x1b[0m")
+}
+
+/// Colour of one table cell (already padded), by column and content.
+fn cell_colour(col: usize, raw: &str) -> (u8, u8, u8) {
+    match col {
+        0 | 8 => NAME,
+        3 if raw.starts_with("you") => YOU,
+        3 if raw.starts_with("agent") => ACCENT,
+        3 => NAME,
+        6 => match raw.split_once('/') {
+            Some((d, t)) if d.parse::<u64>().ok() < t.parse::<u64>().ok() => LOST,
+            _ => VALUE,
+        },
+        _ => VALUE,
+    }
+}
+
+/// [`format_table`], optionally in the panel's colours (codes added after padding, so the
+/// columns line up the same).
+pub fn format_table_colored(status: &Value, color: bool) -> String {
     const HEAD: [&str; 9] = ["APP", "PID", "BITS", "OWNER", "ACT/S", "QUEUE", "CLICKS", "CURSOR", "TITLE"];
     let empty = Vec::new();
     let apps = status["apps"].as_array().unwrap_or(&empty);
@@ -238,31 +274,55 @@ pub fn format_table(status: &Value) -> String {
     let cols = HEAD.len();
     let widths: Vec<usize> = (0..cols).map(|c| rows.iter().map(|r| r[c].chars().count()).max().unwrap_or(0)).collect();
     let mut out = String::new();
-    for r in &rows {
+    for (i, r) in rows.iter().enumerate() {
         let mut line = String::new();
         for (c, text) in r.iter().enumerate() {
-            if c + 1 == cols {
-                line.push_str(text);
-            } else {
-                line.push_str(&format!("{text:<w$}  ", w = widths[c]));
+            let padded = if c + 1 == cols { text.clone() } else { format!("{text:<w$}", w = widths[c]) };
+            let shown = match (color, i) {
+                (false, _) => padded,
+                (true, 0) => paint(&padded, FAINT),
+                (true, _) => {
+                    // Colour the text, not the padding after it, so trailing spaces stay plain.
+                    let pad = padded.len() - padded.trim_end().len();
+                    format!("{}{}", paint(padded.trim_end(), cell_colour(c, text)), " ".repeat(pad))
+                }
+            };
+            line.push_str(&shown);
+            if c + 1 != cols {
+                line.push_str("  ");
             }
         }
         out.push_str(line.trim_end());
         out.push('\n');
     }
+    let faint = |s: String| if color { format!("{}\n", paint(s.trim_end(), FAINT)) } else { s };
     if apps.is_empty() {
-        out.push_str("(no apps attached)\n");
+        out.push_str(&faint("(no apps attached)\n".into()));
     }
     let dev = &status["devices"];
     let daemon = &status["daemon"];
-    out.push_str(&format!(
+    out.push_str(&faint(format!(
         "mice {}  keyboards {}  winseatd {} on 127.0.0.1:{}  (* = you have it now)\n",
         cell(&dev["mice"]),
         cell(&dev["keyboards"]),
         cell(&daemon["version"]),
         cell(&daemon["port"]),
-    ));
+    )));
     out
+}
+
+/// `--color auto|always|never`: auto = only when stdout is a terminal and NO_COLOR is unset.
+pub fn use_color(mode: &str) -> Result<bool> {
+    let on = match mode {
+        "always" => true,
+        "never" => false,
+        "auto" => std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty()),
+        other => bail!("--color takes auto, always or never (got {other:?})"),
+    };
+    if on {
+        enable_ansi();
+    }
+    Ok(on)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -312,7 +372,7 @@ pub fn resolve_app(apps: &[Value], q: &str) -> Result<String> {
 // ---------------------------------------------------------------------------------------------
 // Commands
 
-pub fn status(g: &Given, as_json: bool) -> Result<()> {
+pub fn status(g: &Given, as_json: bool, color: bool) -> Result<()> {
     let (_, v) = find(g)?;
     let mut out = std::io::stdout().lock();
     if as_json {
@@ -322,7 +382,7 @@ pub fn status(g: &Given, as_json: bool) -> Result<()> {
         }
         writeln!(out, "{}", serde_json::to_string_pretty(&v)?)?;
     } else {
-        write!(out, "{}", format_table(&v))?;
+        write!(out, "{}", format_table_colored(&v, color))?;
     }
     out.flush()?;
     Ok(())
@@ -330,7 +390,7 @@ pub fn status(g: &Given, as_json: bool) -> Result<()> {
 
 /// Same table every `interval`, redrawn in place on a terminal; runs until Ctrl+C. Finds the
 /// daemon again whenever it stops answering.
-pub fn watch(g: &Given, interval: Duration) -> Result<()> {
+pub fn watch(g: &Given, interval: Duration, color: bool) -> Result<()> {
     let tty = std::io::stdout().is_terminal();
     if tty {
         enable_ansi();
@@ -339,7 +399,7 @@ pub fn watch(g: &Given, interval: Duration) -> Result<()> {
     let mut daemon: Option<Daemon> = None;
     loop {
         let text = match fetch(g, &mut daemon) {
-            Ok(v) => format_table(&v),
+            Ok(v) => format_table_colored(&v, color),
             Err(e) => format!("{}\n", clean(&format!("{e:#}"))),
         };
         let mut out = std::io::stdout().lock();
@@ -480,6 +540,33 @@ mod tests {
         apps.push(json!({ "app_id": "app-5", "pid": 5, "title": "Heroes II" }));
         let e = resolve_app(&apps, "heroes").unwrap_err().to_string();
         assert!(e.contains("2 apps match") && e.contains("app-4321") && e.contains("app-5"), "{e}");
+    }
+
+    #[test]
+    fn colours_keep_the_columns() {
+        let plain = format_table(&sample());
+        let coloured = format_table_colored(&sample(), true);
+        let strip = |s: &str| {
+            let mut out = String::new();
+            let mut it = s.chars();
+            while let Some(c) = it.next() {
+                if c == '\x1b' {
+                    for d in it.by_ref() {
+                        if d == 'm' {
+                            break;
+                        }
+                    }
+                } else {
+                    out.push(c);
+                }
+            }
+            out
+        };
+        assert_eq!(strip(&coloured), plain);
+        assert!(coloured.contains("\x1b[38;2;"));
+        assert_eq!(cell_colour(6, "3/5"), LOST);
+        assert_eq!(cell_colour(6, "5/5"), VALUE);
+        assert_eq!(cell_colour(3, "you*"), YOU);
     }
 
     #[test]

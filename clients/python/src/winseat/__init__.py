@@ -10,6 +10,7 @@
 """
 
 from .daemon import Daemon, ReadyInfo, parse_ready_file_text, parse_ready_line
+from .discover import Discovered, discover
 from .errors import (
     BadRequest,
     BitnessMismatch,
@@ -41,6 +42,8 @@ __all__ = [
     "Daemon",
     "ReadyInfo",
     "PipeClient",
+    "Discovered",
+    "discover",
     "parse_ready_line",
     "parse_ready_file_text",
     "error_from_reply",

@@ -3,12 +3,37 @@
 All notable changes. Versions follow [Semantic Versioning](https://semver.org); before 1.0 the API
 may still change between minor versions.
 
+## Unreleased
+
+- Beacon: while the hook is loaded it keeps `Local\WinseatSynthetic-<pid>` (shared memory,
+  refreshed every second) saying that the process is driven by Winseat and whether the agent has
+  the input right now. Any program, a game or an anti-cheat included, can read it (SPEC.md,
+  "Beacon"). Winseat does not hide.
+
+- While the person has a DirectInput game with `map` set, its cursor follows their real pointer
+  exactly, so the pointer and the game cursor no longer drift apart (one cursor on screen).
+
+- `status` tool (HTTP `POST /v1/status` and MCP): every attached app with exe, title, bits,
+  backend, the configured owner (`agent` / `auto` / `human`) and who has it right now, input
+  calls per second, calls waiting, clicks and clicks the game read (`ok delivered`), and the
+  game's cursor (`gcursor`); plus the device pool and the daemon's port, pid and version. Cheap:
+  it never waits behind an input call (`busy: true` with the last known owner instead).
+- Command line: `winseatd status [--json]` prints one table of the apps, `winseatd watch`
+  refreshes it in place, `winseatd owner <app_id|pid|title> <agent|auto|you>` hands an app over.
+  They find the running winseatd on their own (port 47800, then the other token files, newest
+  first).
+- Panel: `python -m winseat.panel [--top]`, a small tkinter window with every app, its owner
+  switch (`agent | auto | you`) and counters. Dim colours on black for a panel that stays on
+  screen for hours: the content shifts by 1-2 px every 3 minutes and dims after a quiet minute.
+  The Python package gets `winseat.discover()` (same daemon discovery as the command line) and
+  `Client.status()`.
+
 ## 0.1.1 (2026-12-03)
 
 Patch: old DirectInput games.
 
 - `launch {early: true}` (Windows): the app starts suspended and the hook loads before its first
-  instruction, so games that set up DirectInput at start (Fallout 2 and alike) run without the
+  instruction, so old games that set up DirectInput at start run without the
   foreground and read only virtual input. Anti-cheat files next to the exe are refused before
   injection; the app is ended if the full check denies it after start.
 - Hand-over without jumps: the hook tracks the game's own cursor (DirectInput motion), so the

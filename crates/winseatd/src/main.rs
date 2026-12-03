@@ -4,17 +4,21 @@
 //! winseatd [serve] [--port 47800|0] [--token <t> | --token-file <path> | --no-token]
 //!                  [--ready-file <path>] [--dll <path>]          # HTTP/JSON on 127.0.0.1 only
 //! winseatd mcp [--dll <path>]                                    # MCP server on stdin/stdout
+//! winseatd status [--json] | watch [--interval-ms 1000]          # table of a running winseatd
+//! winseatd owner <app_id|pid|title> <agent|auto|you>             # set_owner from the shell
 //! ```
 //!
 //! Both doors call `registry::Core`. Once the HTTP listener is bound, exactly one line goes to
 //! stdout: `winseatd ready http://127.0.0.1:<port> pid=<pid> bits=<32|64>[ token_file=<path>]`.
-//! Everything else goes to stderr.
+//! Everything else goes to stderr. `status`, `watch` and `owner` are clients (`cli.rs`) of a
+//! winseatd already running.
 
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 compile_error!("winseatd supports Windows, Linux and macOS only");
 
 mod backend;
 mod capture;
+mod cli;
 mod deny;
 mod devices;
 mod error;
@@ -51,9 +55,10 @@ use crate::registry::Core;
 struct Cli {
     #[command(subcommand)]
     cmd: Option<Cmd>,
-    /// HTTP port (the server binds to 127.0.0.1 only). 0 = any free port (see the ready line).
-    #[arg(long, global = true, default_value_t = 47800)]
-    port: u16,
+    /// HTTP port (the server binds to 127.0.0.1 only; default 47800). 0 = any free port (see the
+    /// ready line). status/watch/owner: the port of the winseatd to ask (default: found).
+    #[arg(long, global = true)]
+    port: Option<u16>,
     /// Require this token in the X-Winseat-Token header (HTTP door).
     #[arg(long, global = true, conflicts_with_all = ["token_file", "no_token"])]
     token: Option<String>,
@@ -170,6 +175,48 @@ enum Cmd {
     Serve,
     /// MCP server over stdio (JSON-RPC 2.0, one message per line). Needs no token.
     Mcp,
+    /// Print the attached apps of a running winseatd as a table.
+    Status {
+        /// Print the raw `status` JSON instead.
+        #[arg(long)]
+        json: bool,
+        /// Colours: auto (terminal only, off with NO_COLOR), always, never.
+        #[arg(long, default_value = "auto")]
+        color: String,
+    },
+    /// The status table, refreshed in place until Ctrl+C.
+    Watch {
+        #[arg(long, default_value_t = 1000)]
+        interval_ms: u64,
+        /// Colours: auto (terminal only, off with NO_COLOR), always, never.
+        #[arg(long, default_value = "auto")]
+        color: String,
+    },
+    /// Who drives an app: agent, auto, or you (the person).
+    Owner {
+        /// app_id, pid, or part of the window title (must match one app).
+        app: String,
+        /// agent, auto or you.
+        owner: String,
+    },
+}
+
+/// Run a client subcommand; None for the server ones (`serve`, `mcp`).
+fn run_client(cli: &Cli) -> Option<Result<()>> {
+    let g = cli::Given {
+        port: cli.port,
+        token: cli.token.as_deref(),
+        token_file: cli.token_file.as_deref(),
+        no_token: cli.no_token,
+    };
+    match &cli.cmd {
+        Some(Cmd::Status { json, color }) => Some(cli::use_color(color).and_then(|c| cli::status(&g, *json, c))),
+        Some(Cmd::Watch { interval_ms, color }) => Some(
+            cli::use_color(color).and_then(|c| cli::watch(&g, std::time::Duration::from_millis(*interval_ms), c)),
+        ),
+        Some(Cmd::Owner { app, owner }) => Some(cli::owner(&g, app, owner)),
+        None | Some(Cmd::Serve) | Some(Cmd::Mcp) => None,
+    }
 }
 
 /// Token for the HTTP door and the file it lives in (if any). `port` is the bound port.
@@ -201,9 +248,11 @@ fn resolve_token(cli: &Cli, port: u16) -> Result<(Option<String>, Option<PathBuf
 }
 
 fn serve(cli: &Cli, core: Arc<Core>) -> Result<()> {
-    let listener = startup::bind_loopback_exclusive(cli.port)
-        .map_err(|e| anyhow!(startup::bind_error_message(cli.port, &e)))?;
+    let want = cli.port.unwrap_or(cli::DEFAULT_PORT);
+    let listener =
+        startup::bind_loopback_exclusive(want).map_err(|e| anyhow!(startup::bind_error_message(want, &e)))?;
     let port = listener.local_addr()?.port();
+    core.set_port(port);
     let (token, token_file) = resolve_token(cli, port)?;
     let (pid, bits) = (std::process::id(), startup::self_bits());
     if let Some(rf) = &cli.ready_file {
@@ -219,6 +268,18 @@ fn serve(cli: &Cli, core: Arc<Core>) -> Result<()> {
 }
 
 fn main() -> ExitCode {
+    // Parsing starts no thread. Client commands return before any server setup, so Ctrl+C
+    // simply ends them (no blocked signals, no Core).
+    let cli = Cli::parse();
+    if let Some(r) = run_client(&cli) {
+        return match r {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("winseatd: {e:#}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     // Linux: block the exit signals before any thread exists (threads inherit the mask); one
     // thread then sigwaits for them and stops every seat before exiting.
     #[cfg(target_os = "linux")]
@@ -229,7 +290,6 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let cli = Cli::parse();
     let core = Arc::new(Core::new(cli.dll.clone()).with_helper(cli.helper.clone()));
     #[cfg(target_os = "linux")]
     {
@@ -250,9 +310,10 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     }
-    let r = match cli.cmd {
-        None | Some(Cmd::Serve) => serve(&cli, core.clone()),
+    let r = match &cli.cmd {
         Some(Cmd::Mcp) => mcp::run(&core),
+        // Serve; the client commands returned above.
+        _ => serve(&cli, core.clone()),
     };
     core.shutdown();
     match r {

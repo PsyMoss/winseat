@@ -183,6 +183,55 @@ RTL titles keep their logical order; nothing is reversed). `type_text` takes any
 (Hebrew, Russian, emoji, mixed with English and digits) and sends it in logical order: ASCII as
 key presses, everything else as `WM_CHAR`. `scroll` drives the mouse wheel.
 
+### Command line
+
+Three commands ask a winseatd that is already running (`winseatd serve`) what it is doing:
+
+```
+winseatd status            # one table of the attached apps
+winseatd status --json     # the raw `status` reply (API.md, "status")
+winseatd watch             # the same table, refreshed every second until Ctrl+C (--interval-ms N)
+winseatd owner Chrome you  # hand an app over: agent, auto or you
+```
+
+On a terminal the table uses the panel's dim blue-green colours (lost clicks in a warm tone);
+piped or redirected output stays plain text. `NO_COLOR` turns colours off, `--color
+auto|always|never` picks by hand.
+
+![winseatd status in a terminal: three windows, their owners, counters and delivered clicks](docs/img/terminal-status.png)
+
+OWNER is the configured owner (`agent`, `auto`, `you`); `*` means the person has the app right
+now. ACT/S counts input calls per second over the last 5 s, QUEUE the calls waiting for that app,
+CLICKS the clicks the game is known to have read / all clicks, CURSOR the game's own cursor
+(when the hook knows it). `owner` takes an app_id, a pid or part of the title; when the title
+matches several apps it lists them and changes nothing.
+
+No flags needed to find winseatd: `--port` / `--token-file` (or `--token`, `--no-token`) when
+given; else port 47800 with its token file; else the other `token-<port>.txt` files in the token
+folder (`%LOCALAPPDATA%\Winseat`, `~/.local/state/winseat` on Linux and macOS), newest first.
+The first that answers wins; otherwise "no running winseatd found; start it with
+`winseatd serve`".
+
+### Panel
+
+![The panel in its compact view: one line per window with the agent | auto | you switch, and w 3  m 1  k 1 below](docs/img/panel-compact.png)
+![The same panel, full view: file, bits and counters per window](docs/img/panel-full.png)
+
+The same overview as a small window that can stay on screen: `winseat-panel [--top] [--full]`, a binary
+next to winseatd (in the release zip / tarball; from source `cargo build --release -p
+winseat-panel`). It opens compact (one line per window); the arrow in the title strip switches
+to the full view, `--full` starts there. `pin` keeps it above other windows; `–` collapses it to
+the mouse icon, a click on the icon opens it again. Click `agent | auto | you` on a row to hand
+that app over. It finds winseatd the
+same way (`--port`, `--token-file`, `--token` only together with `--port`) and shows "winseatd not
+running" while there is none. Made to stay on screen for hours: dim colours on black, the content
+shifts by 1-2 px every 3 minutes and dims to 70 % after a quiet minute (back at once on a change
+or when the pointer is over it). Drag its title strip to move it; the position is remembered in
+`panel.json` next to the token files. `--top` starts it pinned.
+
+The panel is built with [Slint](https://slint.dev) under the Slint Royalty-free Desktop license;
+its About view (the "i" in the title strip) shows the version, "Made with Slint" and the license.
+
 ## Linux
 
 The same winseatd, HTTP/MCP API, error codes and Python package run on Linux (Wayland), so an
@@ -270,6 +319,11 @@ module `winseat_hook.dll`, the named pipe `\\.\pipe\winseat-<pid>`, and on macOS
 detect these and refuse it; one who wants agents and tests to work can support it on purpose.
 Winseat itself refuses anti-cheat processes, elevated apps and password or UAC prompts.
 
+It also says what it is. While the hook is loaded it keeps a small shared-memory block,
+`Local\WinseatSynthetic-<pid>`, refreshed once a second: "this process is driven by Winseat, its
+input may be synthetic, the agent has it now (or not)". Any program can read it, nothing is sent
+to the app's windows (SPEC.md, "Beacon").
+
 For games that read raw key presses, a hardware path is planned: a small USB or Bluetooth device
 that the PC sees as a real keyboard, named as a Winseat device, so it is just as easy to recognise.
 Use it, build on it, or block it.
@@ -286,8 +340,10 @@ See [BUILDING.md](BUILDING.md). Short version: Rust (stable) + MSVC build tools,
 Free for developers and enthusiasts; companies that ship it in a closed product buy a license.
 
 - **Core** (the hook, `winseat`, `winseatd`, the macOS launcher): [AGPL-3.0](LICENSE-AGPL).
-- **Everything that talks to it** (protocol, Python client, Claude Code plugin, docs, tests):
-  [MIT](LICENSE-MIT), so you can embed a Winseat client in any program.
+- **Everything that talks to it** (protocol, Python client, `winseat-panel`, Claude Code plugin,
+  docs, tests): [MIT](LICENSE-MIT), so you can embed a Winseat client in any program. The panel
+  uses [Slint](https://slint.dev) under the Slint Royalty-free Desktop license (attribution in
+  its About view).
 - **Commercial license** for using the core in a closed product without the AGPL terms:
   see [COMMERCIAL.md](COMMERCIAL.md).
 

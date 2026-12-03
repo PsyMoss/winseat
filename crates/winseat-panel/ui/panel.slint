@@ -1,0 +1,603 @@
+// Winseat panel. Approved design (same as the earlier tkinter panel): black, dim colours,
+// nothing filled or animated, made to stay on screen for hours.
+//
+// Colours:  border #141d20  divider #1c2528  name #8ea6a5  faint #61797a  value #7a9192
+//           accent #55897b  you #7fa898  you-line #4b7d70  dot #2f5d52
+//
+// Burn-in care (driven from Rust): `ox`/`oy` shift the content by 0-2 px every 3 minutes;
+// `quiet` dims everything to half (opacity over black = blend toward black) unless the
+// pointer is over the window.
+
+export struct PartData {
+    label: string,
+    value: string,
+}
+
+export struct RowData {
+    app-id: string,
+    name: string,
+    rtl: bool,
+    file: string,
+    counters: [PartData],
+    hint: bool,
+    // chosen switch label: "agent", "auto", "you" or ""
+    owner: string,
+}
+
+// A glyph in the title strip: "i", "–", "×".
+component Glyph inherits Rectangle {
+    in property <string> glyph;
+    callback clicked;
+    width: 18px;
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+    Text {
+        width: parent.width;
+        height: parent.height;
+        text: root.glyph;
+        font-size: 13px;
+        color: ta.has-hover ? #8ea6a5 : #61797a;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+// The compact / full toggle: a small chevron drawn with lines (no font glyph needed).
+component Chevron inherits Rectangle {
+    in property <bool> open;
+    callback clicked;
+    width: 18px;
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+    Path {
+        x: (parent.width - 8px) / 2;
+        y: (parent.height - 8px) / 2;
+        width: 8px;
+        height: 8px;
+        viewbox-width: 8;
+        viewbox-height: 8;
+        // open: pointing down (full list); closed: pointing right (compact).
+        commands: root.open ? "M 1 2.5 L 4 5.5 L 7 2.5" : "M 2.5 1 L 5.5 4 L 2.5 7";
+        stroke: ta.has-hover ? #8ea6a5 : #61797a;
+        stroke-width: 1.3px;
+        fill: transparent;
+    }
+}
+
+// A clickable piece of text (the Slint link in About).
+component Link inherits Rectangle {
+    in property <string> label;
+    callback clicked;
+    width: t.preferred-width;
+    t := Text {
+        x: 0px;
+        height: parent.height;
+        text: root.label;
+        font-size: 11px;
+        color: ta.has-hover ? #8ea6a5 : #7a9192;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// One word of the owner switch: plain text, the chosen one with a 1 px underline.
+component OwnerItem inherits Rectangle {
+    in property <string> label;
+    in property <bool> chosen;
+    in property <bool> you;
+    callback clicked;
+    // 4 px of click area on each side of the word.
+    width: t.preferred-width + 8px;
+    t := Text {
+        x: 4px;
+        y: (parent.height - self.height) / 2;
+        width: self.preferred-width;
+        height: self.preferred-height;
+        text: root.label;
+        font-size: 11px;
+        color: !root.chosen ? #61797a : (root.you ? #7fa898 : #8ea6a5);
+    }
+    if root.chosen: Rectangle {
+        x: t.x;
+        y: t.y + t.height + 1px;
+        width: t.width;
+        height: 1px;
+        background: root.you ? #4b7d70 : #55897b;
+    }
+    TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+// Compact view of one window: the name in a 10-letter box (it slides to show the rest while the
+// pointer is over it, when it is longer) and the owner switch.
+component CompactRow inherits Rectangle {
+    in property <RowData> data;
+    in property <int> ox;
+    callback set-owner(string, string);
+    height: 26px;
+
+    HorizontalLayout {
+        padding-left: 12px + root.ox * 1px;
+        padding-right: 12px - root.ox * 1px;
+        spacing: 0px;
+        name-box := Rectangle {
+            // about 10 letters at 12 px
+            width: 78px;
+            clip: true;
+            name-touch := TouchArea { }
+            name := Text {
+                y: (parent.height - self.height) / 2;
+                text: root.data.name;
+                font-size: 12px;
+                color: #8ea6a5;
+                // Slide left by the hidden part while hovered; back when the pointer leaves.
+                x: name-touch.has-hover && self.preferred-width > name-box.width
+                    ? name-box.width - self.preferred-width : 0px;
+                animate x {
+                    duration: name-touch.has-hover ? max(800ms, (self.preferred-width - name-box.width) / 1px * 60ms) : 300ms;
+                    easing: linear;
+                }
+            }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        if root.data.owner == "agent": Text {
+            text: "■";
+            font-size: 10px;
+            color: #55897b;
+            vertical-alignment: center;
+        }
+        if root.data.owner == "agent": Rectangle { width: 6px; }
+        OwnerItem {
+            label: "agent";
+            chosen: root.data.owner == "agent";
+            clicked => { root.set-owner(root.data.app-id, "agent"); }
+        }
+        Text { text: "|"; font-size: 11px; color: #61797a; vertical-alignment: center; }
+        OwnerItem {
+            label: "auto";
+            chosen: root.data.owner == "auto";
+            clicked => { root.set-owner(root.data.app-id, "auto"); }
+        }
+        Text { text: "|"; font-size: 11px; color: #61797a; vertical-alignment: center; }
+        OwnerItem {
+            label: "you";
+            you: true;
+            chosen: root.data.owner == "you";
+            clicked => { root.set-owner(root.data.app-id, "you"); }
+        }
+    }
+}
+
+component AppRow inherits Rectangle {
+    in property <RowData> data;
+    in property <string> mono;
+    // width of one monospace character
+    in property <length> ch;
+    in property <int> ox;
+    callback set-owner(string, string);
+
+    VerticalLayout {
+        padding-left: 12px + root.ox * 1px;
+        padding-right: 12px - root.ox * 1px;
+        padding-top: 10px;
+        padding-bottom: 10px;
+        spacing: 0px;
+
+        HorizontalLayout {
+            spacing: 0px;
+            Text {
+                text: root.data.name;
+                font-size: 13px;
+                color: #8ea6a5;
+                overflow: elide;
+                horizontal-stretch: 1;
+                horizontal-alignment: root.data.rtl ? TextHorizontalAlignment.right : TextHorizontalAlignment.left;
+                vertical-alignment: center;
+            }
+            Rectangle {
+                width: 16px;
+            }
+            if root.data.owner == "agent": HorizontalLayout {
+                spacing: 0px;
+                Text {
+                    text: "■";
+                    font-size: 11px;
+                    color: #55897b;
+                    vertical-alignment: center;
+                    horizontal-stretch: 0;
+                }
+                Rectangle {
+                    width: 6px;
+                }
+            }
+            OwnerItem {
+                label: "agent";
+                chosen: root.data.owner == "agent";
+                clicked => { root.set-owner(root.data.app-id, "agent"); }
+            }
+            Text {
+                text: "|";
+                font-size: 11px;
+                color: #61797a;
+                vertical-alignment: center;
+                horizontal-stretch: 0;
+            }
+            OwnerItem {
+                label: "auto";
+                chosen: root.data.owner == "auto";
+                clicked => { root.set-owner(root.data.app-id, "auto"); }
+            }
+            Text {
+                text: "|";
+                font-size: 11px;
+                color: #61797a;
+                vertical-alignment: center;
+                horizontal-stretch: 0;
+            }
+            OwnerItem {
+                label: "you";
+                you: true;
+                chosen: root.data.owner == "you";
+                clicked => { root.set-owner(root.data.app-id, "you"); }
+            }
+        }
+
+        Rectangle {
+            height: 4px;
+        }
+
+        Text {
+            text: root.data.file;
+            font-size: 11px;
+            color: #61797a;
+            overflow: elide;
+        }
+
+        Rectangle {
+            height: 2px;
+        }
+
+        HorizontalLayout {
+            spacing: 3 * root.ch;
+            alignment: start;
+            for p in root.data.counters: HorizontalLayout {
+                spacing: root.ch;
+                Text {
+                    text: p.label;
+                    font-family: root.mono;
+                    font-size: 11px;
+                    color: #61797a;
+                }
+                Text {
+                    text: p.value;
+                    font-family: root.mono;
+                    font-size: 11px;
+                    color: #7a9192;
+                }
+            }
+            if root.data.hint: Text {
+                text: "yours until you leave";
+                font-family: root.mono;
+                font-size: 11px;
+                color: #55897b;
+            }
+        }
+    }
+}
+
+export component PanelWindow inherits Window {
+    in property <[RowData]> rows;
+    in property <bool> running;
+    in property <string> windows-text;
+    in property <string> devices-text;
+    in property <string> address-text;
+    in property <int> ox;
+    in property <int> oy;
+    in property <bool> quiet;
+    // Pinned above other windows; "pin" in the title strip toggles it.
+    in-out property <bool> top;
+    in property <string> mono-font: "monospace";
+    in property <string> version;
+    in-out property <bool> about;
+    // Collapsed to the mouse icon (the "–" glyph); a click on the icon opens the panel again.
+    in-out property <bool> mini;
+    // Compact list: one line per window (name and owner switch); the arrow toggles it.
+    in-out property <bool> compact: true;
+    in property <string> devices-short;
+    out property <bool> hovering: hover.has-hover;
+
+    callback set-owner(string, string);
+    callback drag-by(length, length);
+    callback drag-done();
+    callback minimize();
+    callback close-panel();
+    callback open-slint();
+
+    private property <length> ch: measure.preferred-width;
+    private property <float> shade: root.quiet && !hover.has-hover ? 0.7 : 1.0;
+
+    title: "Winseat";
+    icon: @image-url("../../../packaging/icon/winseat-64.png");
+    no-frame: true;
+    always-on-top: root.top;
+    // Transparent window: the panel draws its own rounded black card, 90 % opaque.
+    background: transparent;
+    width: root.mini ? 48px : (root.compact ? 250px : 440px);
+    height: root.mini ? 48px : body.preferred-height;
+
+    // Width of one monospace character, for the gaps of the counters line.
+    measure := Text {
+        visible: false;
+        text: "0";
+        font-family: root.mono-font;
+        font-size: 11px;
+    }
+
+    // Covers everything, so `has-hover` is true while the pointer is anywhere over the panel.
+    hover := TouchArea {
+        visible: !root.mini;
+        Rectangle {
+            background: #000000;
+            border-radius: 10px;
+            // A thin visible rim along the rounded edge (drawn by the card itself, antialiased).
+            border-width: 1px;
+            border-color: #26363b;
+            clip: true;
+            opacity: 0.9 * root.shade;
+            body := VerticalLayout {
+                padding-top: root.oy * 1px;
+                padding-bottom: (2 - root.oy) * 1px;
+                spacing: 0px;
+
+                // Title strip (drag to move the window).
+                Rectangle {
+                    height: 32px;
+                    TouchArea {
+                        moved => {
+                            if (self.pressed) {
+                                root.drag-by(self.mouse-x - self.pressed-x, self.mouse-y - self.pressed-y);
+                            }
+                        }
+                        pointer-event(e) => {
+                            if (e.kind == PointerEventKind.up) {
+                                root.drag-done();
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        padding-left: 12px + root.ox * 1px;
+                        padding-right: 6px - root.ox * 1px;
+                        spacing: 8px;
+                        Rectangle {
+                            width: 6px;
+                            Rectangle {
+                                x: 0px;
+                                y: (parent.height - 6px) / 2;
+                                width: 6px;
+                                height: 6px;
+                                border-radius: 3px;
+                                background: #2f5d52;
+                            }
+                        }
+                        Text {
+                            text: "Winseat";
+                            font-size: 13px;
+                            color: #8ea6a5;
+                            vertical-alignment: center;
+                            horizontal-stretch: 0;
+                        }
+                        Rectangle {
+                            horizontal-stretch: 1;
+                        }
+                        Text {
+                            text: root.running && !root.compact ? root.windows-text : "";
+                            font-size: 11px;
+                            color: #61797a;
+                            vertical-alignment: center;
+                            horizontal-stretch: 0;
+                        }
+                        HorizontalLayout {
+                            spacing: 0px;
+                            Chevron {
+                                open: !root.compact;
+                                clicked => { root.compact = !root.compact; }
+                            }
+                            Rectangle {
+                                width: pin-text.preferred-width + 10px;
+                                pin-text := Text {
+                                    text: "pin";
+                                    font-size: 11px;
+                                    color: root.top ? #8ea6a5 : (pin-touch.has-hover ? #8ea6a5 : #61797a);
+                                    vertical-alignment: center;
+                                    height: parent.height;
+                                }
+                                if root.top: Rectangle {
+                                    x: pin-text.x;
+                                    y: (parent.height + pin-text.preferred-height) / 2;
+                                    width: pin-text.preferred-width;
+                                    height: 1px;
+                                    background: #55897b;
+                                }
+                                pin-touch := TouchArea {
+                                    clicked => { root.top = !root.top; }
+                                }
+                            }
+                            Glyph {
+                                glyph: "i";
+                                clicked => { root.about = !root.about; }
+                            }
+                            Glyph {
+                                glyph: "–";
+                                clicked => { root.about = false; root.mini = true; root.minimize(); }
+                            }
+                            Glyph {
+                                glyph: "×";
+                                clicked => { root.close-panel(); }
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    height: 1px;
+                    background: #1c2528;
+                }
+
+                if root.about: VerticalLayout {
+                    padding-left: 12px + root.ox * 1px;
+                    padding-right: 12px - root.ox * 1px;
+                    padding-top: 12px;
+                    padding-bottom: 12px;
+                    spacing: 4px;
+                    Text {
+                        text: "Winseat panel " + root.version;
+                        font-size: 13px;
+                        color: #8ea6a5;
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            text: "Made with Slint";
+                            font-size: 11px;
+                            color: #61797a;
+                            horizontal-stretch: 0;
+                        }
+                        Link {
+                            label: "https://slint.dev";
+                            clicked => { root.open-slint(); }
+                        }
+                        Rectangle {
+                            horizontal-stretch: 1;
+                        }
+                    }
+                    Text {
+                        text: "MIT license (LICENSE-MIT). Slint: Royalty-free Desktop license.";
+                        font-size: 11px;
+                        color: #61797a;
+                        overflow: elide;
+                    }
+                }
+
+                if !root.about && !root.running: VerticalLayout {
+                    padding-left: 12px + root.ox * 1px;
+                    padding-right: 12px - root.ox * 1px;
+                    padding-top: 12px;
+                    padding-bottom: 12px;
+                    Text {
+                        text: "winseatd not running";
+                        font-size: 11px;
+                        color: #61797a;
+                    }
+                }
+
+                if !root.about && root.running: VerticalLayout {
+                    spacing: 0px;
+                    for r in root.rows: VerticalLayout {
+                        spacing: 0px;
+                        if root.compact: CompactRow {
+                            data: r;
+                            ox: root.ox;
+                            set-owner(app, owner) => { root.set-owner(app, owner); }
+                        }
+                        if !root.compact: AppRow {
+                            data: r;
+                            mono: root.mono-font;
+                            ch: root.ch;
+                            ox: root.ox;
+                            set-owner(app, owner) => { root.set-owner(app, owner); }
+                        }
+                        Rectangle {
+                            height: 1px;
+                            background: #1c2528;
+                        }
+                    }
+                }
+
+                // Footer.
+                HorizontalLayout {
+                    padding-left: 12px + root.ox * 1px;
+                    padding-right: 12px - root.ox * 1px;
+                    padding-top: root.compact ? 5px : 8px;
+                    padding-bottom: root.compact ? 7px : 12px;
+                    Text {
+                        text: root.running && !root.about ? (root.compact ? root.devices-short : root.devices-text) : " ";
+                        font-size: 11px;
+                        color: #61797a;
+                        horizontal-stretch: 0;
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                    }
+                    Text {
+                        text: root.running && !root.about && !root.compact ? root.address-text : "";
+                        font-size: 11px;
+                        color: #61797a;
+                        horizontal-stretch: 0;
+                    }
+                }
+            }
+        }
+    }
+
+    // Outer border, above the content (it takes no input).
+    Rectangle {
+        visible: !root.mini;
+        border-width: 1px;
+        border-radius: 10px;
+        border-color: #26363b;
+        background: transparent;
+        opacity: 0.9 * root.shade;
+    }
+
+    // Collapsed: just the mouse icon (rounded), with a live dot while winseatd answers.
+    // Drag it to move; a click without dragging opens the panel again.
+    if root.mini: Rectangle {
+        width: 48px;
+        height: 48px;
+        border-radius: 11px;
+        clip: true;
+        opacity: 0.9;
+        Image {
+            width: 48px;
+            height: 48px;
+            source: @image-url("../../../packaging/icon/winseat-64.png");
+        }
+        Rectangle {
+            x: 34px;
+            y: 34px;
+            width: 7px;
+            height: 7px;
+            border-radius: 3.5px;
+            background: root.running ? #5f9a8c : #1f2a2c;
+        }
+        mini-touch := TouchArea {
+            property <bool> dragged;
+            moved => {
+                if (self.pressed && (abs(self.mouse-x - self.pressed-x) > 3px || abs(self.mouse-y - self.pressed-y) > 3px)) {
+                    self.dragged = true;
+                }
+                if (self.pressed && self.dragged) {
+                    root.drag-by(self.mouse-x - self.pressed-x, self.mouse-y - self.pressed-y);
+                }
+            }
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down) {
+                    self.dragged = false;
+                }
+                if (e.kind == PointerEventKind.up) {
+                    if (self.dragged) {
+                        root.drag-done();
+                    } else {
+                        root.mini = false;
+                    }
+                }
+            }
+        }
+    }
+}

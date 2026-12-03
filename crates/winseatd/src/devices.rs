@@ -79,6 +79,11 @@ impl DevicePool {
         self.devices.len() - 1
     }
 
+    /// How many devices of `kind` the pool has (free or leased).
+    pub fn count(&self, kind: Kind) -> usize {
+        self.devices.iter().filter(|d| d.kind == kind).count()
+    }
+
     /// Drop expired leases and free their devices.
     pub fn sweep(&mut self, now: Instant) {
         let expired: Vec<String> = self

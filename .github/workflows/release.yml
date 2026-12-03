@@ -1,9 +1,10 @@
 name: Release
 
 # Builds ready-to-run packages so nobody needs Rust:
-#   winseat-<v>-windows.zip       winseatd.exe + hook (64-bit) and x86\ (32-bit helper + hook)
-#   winseat-<v>-linux-x86_64.tar.gz  (built on Ubuntu 22.04: runs on glibc 2.35 and newer)
-#   winseat-<v>-macos.zip         Winseat.app (only once the macOS backend is on the branch)
+#   winseat-<v>-windows.zip       winseatd.exe + winseat-panel.exe + hook (64-bit) and x86\ (32-bit helper + hook)
+#   winseat-<v>-linux-x86_64.tar.gz  winseatd + winseat-panel (built on Ubuntu 22.04: glibc 2.35 and newer)
+#   winseat-<v>-macos.zip         Winseat.app (only once the macOS backend is on the branch;
+#                                 winseat-panel is not packaged for macOS yet)
 #   winseat-<ver>-py3-none-any.whl  Python client (<ver> = <v> without the leading "v")
 # Each archive holds one folder named like the archive (see packaging/QUICKSTART.md).
 # A tag vX.Y.Z publishes a GitHub Release, only when it matches the versions in
@@ -48,7 +49,8 @@ jobs:
       - uses: actions/checkout@v4
       - run: rustup update stable --no-self-update && rustup default stable && rustup target add x86_64-pc-windows-msvc i686-pc-windows-msvc
       - run: cargo build --release --locked --target x86_64-pc-windows-msvc
-      - run: cargo build --release --locked --target i686-pc-windows-msvc
+      # The 32-bit build only needs the helper and the hook; the panel ships 64-bit only.
+      - run: cargo build --release --locked --target i686-pc-windows-msvc --workspace --exclude winseat-panel
       - run: cargo test --release --locked --target x86_64-pc-windows-msvc
       - name: Package
         shell: pwsh
@@ -57,7 +59,7 @@ jobs:
           $d = "winseat-$v-windows"
           New-Item -ItemType Directory -Force "$d\x86" | Out-Null
           $x64 = 'target\x86_64-pc-windows-msvc\release'; $x86 = 'target\i686-pc-windows-msvc\release'
-          Copy-Item "$x64\winseatd.exe", "$x64\winseat.exe", "$x64\winseat_hook.dll" $d
+          Copy-Item "$x64\winseatd.exe", "$x64\winseat-panel.exe", "$x64\winseat.exe", "$x64\winseat_hook.dll" $d
           Copy-Item "$x86\winseat.exe", "$x86\winseat_hook.dll" "$d\x86"
           Copy-Item README.md, LICENSE-AGPL, LICENSE-MIT, LICENSING.md, packaging\QUICKSTART.md $d
           Compress-Archive -Path $d -DestinationPath "$d.zip"
@@ -66,18 +68,20 @@ jobs:
 
   linux:
     needs: version
-    # The oldest supported runner: the binary then runs on glibc 2.35 and newer.
+    # The oldest supported runner: the binaries then run on glibc 2.35 and newer.
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
       - run: rustup update stable --no-self-update && rustup default stable
-      - run: cargo build --release --locked -p winseatd
-      - run: cargo test --release --locked -p winseatd -p winseat-proto
+      # Slint (winit + femtovg/software renderer) needs fontconfig and xkbcommon headers.
+      - run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev libxcb-shape0-dev libxcb-xfixes0-dev
+      - run: cargo build --release --locked -p winseatd -p winseat-panel
+      - run: cargo test --release --locked -p winseatd -p winseat-proto -p winseat-panel
       - name: Package
         run: |
           v=$([ "$GITHUB_REF_TYPE" = tag ] && echo "$GITHUB_REF_NAME" || echo dev)
           d=winseat-$v-linux-x86_64
-          mkdir -p $d && cp target/release/winseatd README.md LICENSE-AGPL LICENSE-MIT LICENSING.md packaging/QUICKSTART.md $d/
+          mkdir -p $d && cp target/release/winseatd target/release/winseat-panel README.md LICENSE-AGPL LICENSE-MIT LICENSING.md packaging/QUICKSTART.md $d/
           tar czf $d.tar.gz $d
       - uses: actions/upload-artifact@v4
         with: { name: linux, path: "winseat-*-linux-x86_64.tar.gz" }
@@ -85,6 +89,7 @@ jobs:
   macos:
     needs: version
     runs-on: macos-latest
+    # winseat-panel is not packaged for macOS yet (Winseat.app holds winseatd only).
     steps:
       - uses: actions/checkout@v4
       - name: Check for the macOS backend

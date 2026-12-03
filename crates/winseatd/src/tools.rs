@@ -139,6 +139,12 @@ pub fn specs() -> Vec<Value> {
         ),
         tool("list_apps", "Apps attached in this winseatd.", json!({}), &[]),
         tool(
+            "status",
+            "Overview for people and panels: every attached app with exe, title, bits, backend, owner (configured: agent, auto or human), owner_now (who has it right now: agent or human), actions_per_s (input calls over the last 5 s), queue (calls waiting for the app), clicks and clicks_delivered (clicks the game is known to have read), game_cursor ([x, y] or null) and busy (the app was in the middle of a command: owner is the last known one); plus devices {mice, keyboards} and daemon {port, pid, version}. Cheap: never waits behind an input call.",
+            json!({}),
+            &[],
+        ),
+        tool(
             "screenshot",
             "Picture of the app's client area, taken WITHOUT focusing the window (Windows: PrintWindow; Linux: grim of the seat; macOS: ScreenCaptureKit of the window, background windows too, scaled to points). PNG.",
             merge(
@@ -317,6 +323,7 @@ mod tests {
         assert!(is_tool("wait_idle"));
         assert!(is_tool("launch"));
         assert!(is_tool("view"));
+        assert!(is_tool("status"));
         assert!(!is_tool("format_disk"));
     }
 
@@ -336,5 +343,6 @@ mod tests {
         assert!(props("list_windows").get("exe").is_some());
         assert_eq!(props("detach")["close"]["type"], "boolean");
         assert_eq!(props("detach")["close"]["default"], false);
+        assert_eq!(props("status"), json!({}));
     }
 }

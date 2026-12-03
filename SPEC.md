@@ -66,6 +66,27 @@ Guarantee in `bot` (and in `auto` while the agent has the app): the person's phy
 keyboard never reach the app (window messages, Raw Input and DirectInput all carry only virtual
 input), and the real cursor is never moved, also when the app's window has focus.
 
+## Beacon (Winseat says what it is)
+
+Winseat does not hide. While the hook is loaded, it keeps a small named shared-memory block that
+any program can open read-only to learn that this process is driven by Winseat and that its
+input may be synthetic. Nothing is sent to the app's windows, so the beacon cannot disturb it. A
+game, a launcher or an anti-cheat can read it and decide what to do.
+
+`Local\WinseatSynthetic-<pid>`, 32 bytes, little endian, refreshed once a second:
+
+| offset | type | meaning |
+|---|---|---|
+| 0 | u32 | magic `"WSYN"` |
+| 4 | u32 | version, 1 |
+| 8 | u32 | flags: bit 0 = the agent drives the app right now (virtual input); bit 1 = the hook is attached (0 after `detach`) |
+| 12 | u32 | pid of the app |
+| 16 | u64 | `GetTickCount64` at the last beat, ms (a block older than a few seconds is stale) |
+| 24 | u64 | number of beats since the hook loaded |
+
+The block is also a plain marker: its mere existence means "Winseat is in this process". It lives
+in the `Local\` namespace, visible to programs of the same logon session.
+
 ## Game coordinates (DirectInput mouse motion)
 
 Old games read the mouse through DirectInput as motion ("moved 5 right") and add it up to their
@@ -81,6 +102,11 @@ difference between the target and that cursor, so:
   takes game pixels, and the game's cursor lands where the person's real mouse would put it.
   The picture is fitted into the client area keeping its aspect (bars are skipped). `gain` is the
   game's own mouse speed, if it is not 100 %.
+
+While the person has the game and `map` is set, the game's cursor follows their real pointer
+exactly (its position mapped into the game), not the raw mouse motion: Windows pointer
+acceleration and monitor scaling would otherwise let the game's cursor and the pointer drift
+apart, and the person would see two cursors.
 
 `map` starts the tracked cursor at the picture's center; `gsync` corrects it when the game's
 real cursor is known. Without `map`, `move` works in client pixels 1:1, as before. `click`

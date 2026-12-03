@@ -2,9 +2,9 @@
 //! handler. Per-app work goes through [`AppOps`]; platform tools (`list_windows`, `attach`,
 //! `launch`, `view`) are `impl Core` blocks in `winos` / `linux`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow, bail};
@@ -12,7 +12,7 @@ use base64::Engine as _;
 use serde_json::{Map, Value, json};
 use winseat_proto::{Button, DEFAULT_HOLD_MS, Key, MAX_HOLD_MS};
 
-use crate::backend::AppOps;
+use crate::backend::{AppOps, Info, Live};
 use crate::devices::{DevicePool, Kind};
 use crate::error::{Code, CodeExt, coded, coded_with};
 use crate::{capture, keys, tools};
@@ -56,6 +56,8 @@ const MAX_TEXT_DELAY_MS: u64 = 1000;
 const MAX_SCROLL: i64 = 100;
 /// One wheel notch (WHEEL_DELTA).
 const WHEEL_DELTA: i64 = 120;
+/// `status` actions_per_s: input calls started within this window, per second.
+const RATE_WINDOW: Duration = Duration::from_secs(5);
 
 #[cfg(not(target_os = "linux"))]
 const APP_HINT: &str = "attach first; list_apps shows attached apps";
@@ -312,6 +314,108 @@ pub(crate) fn text_duration_ms(items: &[keys::TextItem], hold_ms: u32, delay_ms:
 }
 
 // ---------------------------------------------------------------------------------------------
+// Per-app counters (`status`)
+
+/// Counters of one app, kept here rather than in the hook so every backend has them and they
+/// cost no pipe round trip.
+#[derive(Debug, Default)]
+pub(crate) struct Stats {
+    /// Start times of input calls within the last RATE_WINDOW.
+    recent: VecDeque<Instant>,
+    /// Input calls running or waiting for the app's call lock.
+    in_flight: u32,
+    clicks: u64,
+    clicks_delivered: u64,
+}
+
+impl Stats {
+    fn started(&mut self, now: Instant) {
+        self.prune(now);
+        self.recent.push_back(now);
+        self.in_flight += 1;
+    }
+
+    fn finished(&mut self) {
+        self.in_flight = self.in_flight.saturating_sub(1);
+    }
+
+    fn clicked(&mut self, delivered: bool) {
+        self.clicks += 1;
+        self.clicks_delivered += delivered as u64;
+    }
+
+    fn prune(&mut self, now: Instant) {
+        while self.recent.front().is_some_and(|t| now.saturating_duration_since(*t) >= RATE_WINDOW) {
+            self.recent.pop_front();
+        }
+    }
+
+    /// Input calls per second over the last RATE_WINDOW, one decimal.
+    fn per_s(&mut self, now: Instant) -> f64 {
+        self.prune(now);
+        let r = self.recent.len() as f64 / RATE_WINDOW.as_secs_f64();
+        (r * 10.0).round() / 10.0
+    }
+
+    /// Calls waiting behind the one that holds the app's call lock.
+    fn queue(&self) -> u32 {
+        self.in_flight.saturating_sub(1)
+    }
+}
+
+/// Marks one input call in flight until dropped (also on errors and panics).
+struct InFlight<'a> {
+    core: &'a Core,
+    id: String,
+}
+
+impl Drop for InFlight<'_> {
+    fn drop(&mut self) {
+        if let Some(s) = lock(&self.core.stats).get_mut(&self.id) {
+            s.finished();
+        }
+    }
+}
+
+/// One `status` row. `live` is Err(message) when the backend could not be asked.
+fn status_row(
+    id: &str,
+    pid: u32,
+    backend: &str,
+    info: &Info,
+    live: std::result::Result<&Live, String>,
+    stats: &mut Stats,
+    now: Instant,
+) -> Value {
+    let mut row = json!({
+        "app_id": id,
+        "pid": pid,
+        "exe": info.exe,
+        "title": info.title,
+        "bits": info.bits,
+        "backend": backend,
+        "owner": null,
+        "owner_now": null,
+        "actions_per_s": stats.per_s(now),
+        "queue": stats.queue(),
+        "clicks": stats.clicks,
+        "clicks_delivered": stats.clicks_delivered,
+        "game_cursor": null,
+        "busy": false,
+    });
+    match live {
+        Ok(l) => {
+            row["owner"] = json!(l.owner);
+            row["owner_now"] = json!(l.owner_now);
+            row["game_cursor"] = json!(l.game_cursor.map(|(x, y)| [x, y]));
+            row["busy"] = json!(l.busy);
+        }
+        Err(e) => row["error"] = json!(e),
+    }
+    row
+}
+
+// ---------------------------------------------------------------------------------------------
 // Core
 
 pub struct Core {
@@ -322,6 +426,10 @@ pub struct Core {
     /// One lock per app_id, held for a whole input call, so two calls on one app never
     /// interleave their keys or moves.
     gates: Mutex<BTreeMap<String, Arc<Mutex<()>>>>,
+    /// Counters per app_id for `status`.
+    stats: Mutex<BTreeMap<String, Stats>>,
+    /// HTTP port, once `serve` has bound it (none for the MCP door).
+    port: OnceLock<u16>,
 }
 
 impl Core {
@@ -333,7 +441,14 @@ impl Core {
             apps: Mutex::new(BTreeMap::new()),
             devices: Mutex::new(DevicePool::new()),
             gates: Mutex::new(BTreeMap::new()),
+            stats: Mutex::new(BTreeMap::new()),
+            port: OnceLock::new(),
         }
+    }
+
+    /// Remember the bound HTTP port (reported by `status`).
+    pub fn set_port(&self, port: u16) {
+        let _ = self.port.set(port);
     }
 
     /// Set the other-bitness helper (`--helper`, Windows only).
@@ -368,6 +483,7 @@ impl Core {
             "view" => self.view(&a),
             "detach" => self.detach(&a),
             "list_apps" => Ok(self.list_apps()),
+            "status" => Ok(self.status()),
             "screenshot" => self.screenshot(&a),
             "wait_idle" => self.wait_idle(&a),
             "move" => self.input(tool, &a, |c| {
@@ -461,6 +577,9 @@ impl Core {
             lock(&self.devices).check_input_device(Instant::now(), app.id(), dev)?;
         }
         let force = a.bool("force")?.unwrap_or(false);
+        // Counted before waiting for the call lock, so `queue` sees the calls that wait.
+        lock(&self.stats).entry(app.id().to_string()).or_default().started(Instant::now());
+        let _in_flight = InFlight { core: self, id: app.id().to_string() };
         let gate = self.gate(app.id());
         let _one_call_at_a_time = lock(&gate);
         let call = Call { app: &app, tool, unchecked: force || tool == "key_up" };
@@ -486,6 +605,7 @@ impl Core {
             app
         };
         lock(&self.gates).remove(id);
+        lock(&self.stats).remove(id);
         lock(&self.devices).unbind_app(id);
         let extra = app.close();
         let ended = close.then(|| app.terminate());
@@ -510,6 +630,38 @@ impl Core {
             .map(|app| json!({ "app_id": app.id(), "pid": app.pid(), "backend": app.backend() }))
             .collect();
         Output::of(json!({ "apps": apps }))
+    }
+
+    /// `status`: every app with its owner, counters and game cursor, the device pool and the
+    /// daemon. One `state` (+ `gcursor`) round trip per hook app; an app whose pipe is busy
+    /// reports its last known owner with `busy: true` instead of waiting.
+    fn status(&self) -> Output {
+        let apps: Vec<Arc<App>> = lock(&self.apps).values().cloned().collect();
+        let rows: Vec<Value> = apps
+            .iter()
+            .map(|app| {
+                // Asked without holding any registry lock: the backend may take a moment.
+                let live = app.live().map_err(|e| format!("{e:#}"));
+                let info = app.info();
+                let mut stats = lock(&self.stats);
+                let s = stats.entry(app.id().to_string()).or_default();
+                status_row(app.id(), app.pid(), app.backend(), &info, live.as_ref().map_err(Clone::clone), s, Instant::now())
+            })
+            .collect();
+        let (mice, keyboards) = {
+            let d = lock(&self.devices);
+            (d.count(Kind::Mouse), d.count(Kind::Keyboard))
+        };
+        Output::of(json!({
+            "apps": rows,
+            "devices": { "mice": mice, "keyboards": keyboards },
+            "daemon": { "port": self.port.get(), "pid": std::process::id(), "version": env!("CARGO_PKG_VERSION") },
+        }))
+    }
+
+    /// Count one click on `id` (and whether the app is known to have read it).
+    fn count_click(&self, id: &str, delivered: bool) {
+        lock(&self.stats).entry(id.to_string()).or_default().clicked(delivered);
     }
 
     fn screenshot(&self, a: &Args) -> Result<Output> {
@@ -556,11 +708,11 @@ impl Core {
             bail!("a double click with hold_ms {hold_ms} would take over {} s (max {} s)", MAX_CALL_MS / 1000, MAX_CALL_MS / 1000);
         }
         let pos = move_if_given(app, a)?;
-        app.click(button, hold_ms)?;
+        self.count_click(app.id(), app.click_delivered(button, hold_ms)?);
         if double {
             std::thread::sleep(Duration::from_millis(60));
             c.check(json!({ "clicks": 1 }))?;
-            app.click(button, hold_ms)?;
+            self.count_click(app.id(), app.click_delivered(button, hold_ms)?);
         }
         Ok(match pos {
             Some((x, y)) => json!({ "x": x, "y": y }),
@@ -865,6 +1017,75 @@ mod tests {
         assert_eq!(code("move", json!({"app_id": 5})), Code::BadRequest);
         assert_eq!(code("frobnicate", json!({})), Code::UnknownTool);
         assert_eq!(code("release_device", json!({"lease_id": "x"})), Code::BadRequest);
+    }
+
+    #[test]
+    fn counters() {
+        let t0 = Instant::now();
+        let mut s = Stats::default();
+        assert_eq!((s.per_s(t0), s.queue()), (0.0, 0));
+        // 7 calls in the window: 1.4/s; three still in flight: two wait behind the first.
+        for i in 0..7 {
+            s.started(t0 + Duration::from_millis(i * 100));
+        }
+        for _ in 0..4 {
+            s.finished();
+        }
+        assert_eq!(s.per_s(t0 + Duration::from_secs(1)), 1.4);
+        assert_eq!(s.queue(), 2);
+        // Calls older than the window drop out (the first at t0+0.0 .. t0+0.6 s).
+        assert_eq!(s.per_s(t0 + RATE_WINDOW + Duration::from_millis(350)), 0.6);
+        assert_eq!(s.per_s(t0 + RATE_WINDOW + Duration::from_secs(1)), 0.0);
+        s.finished();
+        s.finished();
+        s.finished();
+        s.finished();
+        assert_eq!(s.queue(), 0, "never below zero");
+        s.clicked(true);
+        s.clicked(false);
+        s.clicked(crate::backend::says_delivered(Some("delivered")));
+        assert_eq!((s.clicks, s.clicks_delivered), (3, 2));
+    }
+
+    #[test]
+    fn status_shape() {
+        let core = Core::new(None);
+        core.set_port(47811);
+        let v = Value::Object(core.call("status", &Value::Null).unwrap().data);
+        assert!(v["apps"].as_array().unwrap().is_empty());
+        assert_eq!(v["devices"], json!({ "mice": 1, "keyboards": 1 }));
+        assert_eq!(v["daemon"]["port"], 47811);
+        assert_eq!(v["daemon"]["pid"], std::process::id());
+        assert_eq!(v["daemon"]["version"], env!("CARGO_PKG_VERSION"));
+        assert!(Core::new(None).call("status", &Value::Null).unwrap().data["daemon"]["port"].is_null());
+        // A claim adds a virtual mouse when the free one is taken.
+        core.call("claim_device", &json!({"kind": "mouse"})).unwrap();
+        core.call("claim_device", &json!({"kind": "mouse"})).unwrap();
+        assert_eq!(core.call("status", &Value::Null).unwrap().data["devices"]["mice"], 2);
+
+        let t0 = Instant::now();
+        let mut s = Stats::default();
+        s.started(t0);
+        s.clicked(true);
+        let info = Info { exe: Some("game.exe".into()), title: Some("משחק — Game".into()), bits: Some(32) };
+        let live = Live { owner: "auto", owner_now: "human", game_cursor: Some((320, 240)), busy: false };
+        let row = status_row("app-7", 7, "hook", &info, Ok(&live), &mut s, t0);
+        let keys: Vec<&str> = row.as_object().unwrap().keys().map(String::as_str).collect();
+        for k in [
+            "app_id", "pid", "exe", "title", "bits", "backend", "owner", "owner_now", "actions_per_s", "queue",
+            "clicks", "clicks_delivered", "game_cursor", "busy",
+        ] {
+            assert!(keys.contains(&k), "missing {k}: {row}");
+        }
+        assert_eq!(row["owner"], "auto");
+        assert_eq!(row["owner_now"], "human");
+        assert_eq!(row["game_cursor"], json!([320, 240]));
+        assert_eq!(row["title"], "משחק — Game");
+        assert_eq!((row["actions_per_s"].as_f64(), row["queue"].as_u64()), (Some(0.2), Some(0)));
+        assert_eq!((row["clicks"].as_u64(), row["clicks_delivered"].as_u64()), (Some(1), Some(1)));
+        let row = status_row("app-7", 7, "hook", &Info::default(), Err("pipe broke".into()), &mut s, t0);
+        assert!(row["owner"].is_null() && row["game_cursor"].is_null() && row["exe"].is_null());
+        assert_eq!(row["error"], "pipe broke");
     }
 
     #[test]

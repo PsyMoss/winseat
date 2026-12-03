@@ -102,6 +102,22 @@ pub fn real_cursor_pos() -> Option<POINT> {
     (unsafe { real_get_cursor_pos(&mut pt) } != 0).then_some(pt)
 }
 
+/// The real cursor in client coordinates of the game window, with the client size:
+/// (x, y, client_w, client_h).
+pub fn real_cursor_in_client() -> Option<(i32, i32, i32, i32)> {
+    let hwnd = state::hwnd();
+    if hwnd == 0 {
+        return None;
+    }
+    let mut pt = real_cursor_pos()?;
+    let mut rc = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    unsafe {
+        ScreenToClient(hwnd as HWND, &mut pt);
+        GetClientRect(hwnd as HWND, &mut rc);
+    }
+    Some((pt.x, pt.y, rc.right - rc.left, rc.bottom - rc.top))
+}
+
 /// Called after switching from human to bot: free the real cursor, resync the virtual cursor
 /// with the real one when it is inside the client area (else the client centre), drop stale
 /// DirectInput events.

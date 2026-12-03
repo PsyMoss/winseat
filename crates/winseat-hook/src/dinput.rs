@@ -392,10 +392,20 @@ extern "system" fn hk_get_device_state<const N: usize>(
             // The person has the game: follow its cursor with their real motion, so the agent
             // later continues from where they left it.
             if hr >= 0 && !data.is_null() && cb >= 8 && unsafe { device_kind(this) } == DevKind::Mouse {
-                let (dx, dy) = unsafe {
-                    let b = data as *const u8;
-                    ((b as *const i32).read_unaligned(), (b.add(4) as *const i32).read_unaligned())
-                };
+                let b = data as *mut u8;
+                let (mut dx, mut dy) =
+                    unsafe { ((b as *const i32).read_unaligned(), (b.add(4) as *const i32).read_unaligned()) };
+                // With `map`, the game's cursor follows the person's real pointer exactly (one
+                // cursor on screen), instead of the raw motion that drifts away from it.
+                if let Some((x, y, cw, ch)) = crate::cursor::real_cursor_in_client() {
+                    if let Some((fx, fy)) = state::lock().follow_motion(x, y, cw, ch) {
+                        (dx, dy) = (fx, fy);
+                        unsafe {
+                            (b as *mut i32).write_unaligned(dx);
+                            (b.add(4) as *mut i32).write_unaligned(dy);
+                        }
+                    }
+                }
                 if dx != 0 || dy != 0 {
                     state::lock().track_real(dx, dy);
                 }
@@ -466,16 +476,29 @@ extern "system" fn hk_get_device_data<const N: usize>(
             if hr >= 0 && flags & DIGDD_PEEK == 0 && !rgdod.is_null() && !in_out.is_null() && cb_object >= 16
                 && unsafe { device_kind(this) } == DevKind::Mouse
             {
-                // Same as GetDeviceState: follow the person's motion.
+                // Same as GetDeviceState: follow the person's pointer (with `map`) or their motion.
+                let follow = crate::cursor::real_cursor_in_client()
+                    .and_then(|(x, y, cw, ch)| state::lock().follow_motion(x, y, cw, ch));
                 let (mut dx, mut dy) = (0i32, 0i32);
+                let (mut put_x, mut put_y) = (false, false);
                 unsafe {
                     for i in 0..*in_out as usize {
-                        let rec = rgdod.add(i * cb_object as usize) as *const u32;
+                        let rec = rgdod.add(i * cb_object as usize) as *mut u32;
                         let (ofs, data) = (rec.read_unaligned(), rec.add(1).read_unaligned() as i32);
-                        if ofs == state::DIMOFS_X {
-                            dx = dx.saturating_add(data);
-                        } else if ofs == state::DIMOFS_Y {
-                            dy = dy.saturating_add(data);
+                        let (axis_dx, put, want) = match ofs {
+                            state::DIMOFS_X => (&mut dx, &mut put_x, follow.map(|f| f.0)),
+                            state::DIMOFS_Y => (&mut dy, &mut put_y, follow.map(|f| f.1)),
+                            _ => continue,
+                        };
+                        match want {
+                            // The whole follow motion rides on the first record of each axis.
+                            Some(w) => {
+                                let v = if *put { 0 } else { w };
+                                *put = true;
+                                rec.add(1).write_unaligned(v as u32);
+                                *axis_dx = axis_dx.saturating_add(v);
+                            }
+                            None => *axis_dx = axis_dx.saturating_add(data),
                         }
                     }
                 }

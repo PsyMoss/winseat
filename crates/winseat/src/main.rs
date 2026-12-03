@@ -40,6 +40,10 @@ enum Cmd {
         /// DLL to inject (default: winseat_hook.dll next to winseat.exe).
         #[arg(long)]
         dll: Option<PathBuf>,
+        /// The process was just created suspended (winseatd `launch {early: true}`): check its
+        /// name and elevation only, as its modules cannot be listed yet.
+        #[arg(long, requires = "pid")]
+        early: bool,
     },
     /// Start a program, wait for its window, inject. Options must come before <exe>.
     Launch {
@@ -82,14 +86,14 @@ fn main() -> ExitCode {
 
 fn run(cli: Cli) -> Result<ExitCode> {
     match cli.cmd {
-        Cmd::Inject { pid, title, dll } => {
+        Cmd::Inject { pid, title, dll, early } => {
             let dll = resolve_dll(dll)?;
             let pid = match (pid, title) {
                 (Some(pid), _) => pid,
                 (None, Some(title)) => find_pid_by_title(&title)?,
                 (None, None) => bail!("give --pid or --title"),
             };
-            inject(pid, &dll)?;
+            inject(pid, &dll, early)?;
             Ok(ExitCode::SUCCESS)
         }
         Cmd::Launch { dll, window_timeout, settle_ms, exe, args } => {
@@ -140,9 +144,10 @@ fn find_pid_by_title(substring: &str) -> Result<u32> {
 
 /// The deny-list check winseatd runs on `attach` (winseat_core::deny), through the same process
 /// handle that is used to inject.
-fn inject(pid: u32, dll: &Path) -> Result<()> {
+fn inject(pid: u32, dll: &Path, early: bool) -> Result<()> {
     let process = win::Process::open(pid)?;
-    if let Err(r) = deny::check_process(&process) {
+    let checked = if early { deny::check_process_early(&process) } else { deny::check_process(&process) };
+    if let Err(r) = checked {
         bail!("pid {pid} denied: {r}");
     }
     winseat_core::check_inject_target(&process)?;
@@ -213,5 +218,5 @@ fn launch(exe: &Path, args: &[String], dll: &Path, window_timeout: Duration, set
     }
     std::thread::sleep(settle);
     // `child` is dropped without waiting/killing: the game keeps running after winseat exits.
-    inject(pid, dll)
+    inject(pid, dll, false)
 }

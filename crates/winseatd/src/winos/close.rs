@@ -62,7 +62,7 @@ pub fn running_created(pid: u32) -> Option<u64> {
 
 /// Terminate `pid` if, on the handle we end it with, it is still the running process created
 /// at `created`. True when it was terminated.
-fn kill(pid: u32, created: u64) -> bool {
+pub fn kill(pid: u32, created: u64) -> bool {
     let Some(h) = open(pid, PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION) else {
         return false;
     };

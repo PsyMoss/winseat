@@ -134,7 +134,7 @@ pub use sys::*;
 #[cfg(windows)]
 mod sys {
     use std::fmt;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     use super::{file_name, parse_user_deny, process_deny_reason};
     use crate::win::{Process, self_elevated};
@@ -205,11 +205,77 @@ mod sys {
             None => Ok(exe),
         }
     }
+
+    /// [`check_process`] for a process that was just created suspended (early injection): its
+    /// modules cannot be listed yet, so only the names and elevation are checked here. The caller
+    /// runs the full check again once the process runs.
+    pub fn check_process_early(p: &Process) -> std::result::Result<String, Refusal> {
+        let pid = p.pid();
+        if pid == std::process::id() {
+            return Err(Refusal::Denied("that is the running winseat process itself".into()));
+        }
+        let Some(path) = p.exe_path() else {
+            return Err(Refusal::NotFound(format!("cannot query process {pid} (does it exist?)")));
+        };
+        if let Some(r) = super::deny_reason(&path, &[], &user_deny_list()) {
+            return Err(Refusal::Denied(r));
+        }
+        // No module is loaded yet, so look at what ships with the exe instead: anti-cheat
+        // runtimes sit next to the game or one folder below (EasyAntiCheat\, BattlEye\).
+        if let Some((file, label)) = bundled_anti_cheat(Path::new(&path)) {
+            return Err(Refusal::Denied(format!(
+                "{} ships {file} ({label} anti-cheat); winseat never attaches to anti-cheat protected games",
+                file_name(&path)
+            )));
+        }
+        if !self_elevated() && p.is_elevated() != Some(false) {
+            return Err(Refusal::Denied(format!(
+                "{} runs elevated (administrator) or its token cannot be read, and winseat does not",
+                file_name(&path)
+            )));
+        }
+        Ok(file_name(&path).to_string())
+    }
+
+    /// An anti-cheat file in the exe's folder or one level below it: (file name, product).
+    pub(super) fn bundled_anti_cheat(exe: &Path) -> Option<(String, &'static str)> {
+        let dir = exe.parent()?;
+        let mut dirs = vec![dir.to_path_buf()];
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            dirs.extend(entries.flatten().map(|e| e.path()).filter(|p| p.is_dir()).take(200));
+        }
+        for d in dirs {
+            let Ok(entries) = std::fs::read_dir(&d) else { continue };
+            for e in entries.flatten().take(2000) {
+                let name = e.file_name().to_string_lossy().to_lowercase();
+                if let Some(label) = super::anti_cheat(&name) {
+                    return Some((name, label));
+                }
+            }
+        }
+        None
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn bundled_anti_cheat_next_to_the_exe() {
+        let root = std::env::temp_dir().join(format!("winseat-deny-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("data")).unwrap();
+        std::fs::write(root.join("game.exe"), b"").unwrap();
+        std::fs::write(root.join("data").join("sound.dll"), b"").unwrap();
+        assert!(sys::bundled_anti_cheat(&root.join("game.exe")).is_none());
+        std::fs::create_dir_all(root.join("EasyAntiCheat")).unwrap();
+        std::fs::write(root.join("EasyAntiCheat").join("EasyAntiCheat_x64.dll"), b"").unwrap();
+        let (_, label) = sys::bundled_anti_cheat(&root.join("game.exe")).unwrap();
+        assert_eq!(label, "Easy Anti-Cheat");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     fn v(s: &[&str]) -> Vec<String> {
         s.iter().map(|x| x.to_string()).collect()

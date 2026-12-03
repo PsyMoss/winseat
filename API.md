@@ -257,7 +257,7 @@ renderer/GPU children), then the largest window; still tied → `bad_request` li
 Windows' pid reuse means a very old process whose parent pid was later reused can look like a
 child; `launch` excludes pids that existed before the spawn.
 
-**`launch {command: [exe, args…], env?: {k: v}, cwd?, find?: {cmdline_contains?, timeout_ms?}}`**:
+**`launch {command: [exe, args…], env?: {k: v}, cwd?, find?: {cmdline_contains?, timeout_ms?}, early?}`**:
 
 1. `width`/`height` → `bad_request` (Linux only). Name deny-list on the exe (`.exe` added when
    missing) → `denied`; the process finally attached gets the full attach deny check too.
@@ -287,6 +287,31 @@ child; `launch` excludes pids that existed before the spawn.
 6. Reply: the `attach` reply plus `launched_pid` and `focus_returned` (true when the foreground
    was given back in either check). One `launch` runs at a time. On an error after the spawn
    the started process keeps running (the error names `launched_pid`).
+
+**`early: true`** — for old DirectInput games that set up input in their first instructions
+(Fallout 2 and alike). With the default launch they configure DirectInput before the hook is in:
+a foreground-only device then fails to acquire without the foreground ("Failure initializing
+input devices"), or a background one reads the owner's real mouse. With `early`:
+
+1. `CreateProcessW` also gets `CREATE_SUSPENDED`, and `WINSEAT_EARLY=1` is added to the app's
+   environment.
+2. Before the app's first instruction the hook is injected (same bitness directly, the other
+   through `winseat.exe inject --pid <pid> --early`). No module is loaded yet, so the deny check
+   here covers the exe name, elevation and the files that ship with the exe (its folder and one
+   level below, against the anti-cheat list). The full check runs again on attach; if it denies,
+   winseatd ends the app it started (the hook is already inside).
+3. The hook sees `WINSEAT_EARLY`, loads `dinput.dll` and `dinput8.dll` itself and hooks them, then
+   opens its pipe. winseatd waits for the pipe (all hooks in), then resumes the app — always,
+   also when injection failed (then the error names `launched_pid`).
+4. The app's `SetCooperativeLevel` is forced to background + non-exclusive, so it acquires its
+   devices without the foreground, and in agent mode it reads only the virtual mouse and
+   keyboard. Steps 3–6 above follow as usual (the attach finds the pipe and does not inject
+   again).
+
+Limits: process start-up (static imports, TLS callbacks) runs on the injecting thread, so old
+copy protection that rejects threads started before the entry point may quit after the resume.
+If winseatd dies between the start and the resume, the app stays frozen (end it in Task
+Manager).
 
 **Chromium / Edge.** Always pass a throwaway profile, so the launch cannot hand over to the
 owner's running browser, and use that profile dir as `find.cmdline_contains`. Flags that keep a

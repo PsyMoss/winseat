@@ -183,6 +183,21 @@ unsafe fn device_kind(this: *mut c_void) -> DevKind {
 
 // --- installation ------------------------------------------------------------------------------
 
+/// Loads dinput.dll and dinput8.dll (early injection, before the app does). A DLL that is
+/// missing is skipped; the app then cannot use it either.
+pub fn preload() {
+    use windows_sys::Win32::System::LibraryLoader::LoadLibraryA;
+    for dll in [&b"dinput.dll\0"[..], &b"dinput8.dll\0"[..]] {
+        let m = unsafe { LoadLibraryA(dll.as_ptr()) };
+        let name = String::from_utf8_lossy(&dll[..dll.len() - 1]);
+        if m.is_null() {
+            log::warn!("early: {name} not loaded ({})", std::io::Error::last_os_error());
+        } else {
+            log::info!("early: {name} preloaded");
+        }
+    }
+}
+
 /// Hooks dinput.dll / dinput8.dll if they are loaded and not hooked yet. Cheap to call again.
 pub fn install_loaded() {
     type HookFn = unsafe fn(HMODULE, bool) -> Result<(), String>;

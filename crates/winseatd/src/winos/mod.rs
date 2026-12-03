@@ -28,6 +28,8 @@ use crate::{deny, keys, winutil};
 
 const PIPE_BUSY_WAIT: Duration = Duration::from_secs(5);
 /// `launch`: how often to look for the new window.
+/// Set in the environment of an app started with `launch {early: true}` (read by the hook).
+const EARLY_ENV: &str = "WINSEAT_EARLY";
 const LAUNCH_POLL: Duration = Duration::from_millis(200);
 /// How long `launch` keeps the foreground locked after attaching.
 const LAUNCH_SETTLE: Duration = Duration::from_millis(2000);
@@ -473,11 +475,36 @@ impl Core {
 
     /// `launch {command, env?, cwd?, find?}`: start the app without activating it, wait for its
     /// window (own pid, a descendant, or `find.cmdline_contains`), then attach.
+    /// `launch {early: true}`: inject the hook into the frozen, just-created process `pid` and
+    /// wait until its pipe is up (all hooks installed). The exe was already checked against the
+    /// deny list by name; its modules cannot be listed yet (only the exe and ntdll exist), so the
+    /// full check runs again on attach, once the app runs.
+    fn inject_early(&self, pid: u32) -> Result<()> {
+        let process = win::Process::open(pid).code(Code::NotFound)?;
+        if process.is_64().code(Code::NotFound)? == win::SELF_IS_64 {
+            deny::check_early(&process)?;
+            let dll = winseat_core::resolve_dll(self.cfg.dll.clone()).code(Code::InjectFailed)?;
+            winseat_core::inject_and_wait(&process, &dll).code(Code::InjectFailed)?;
+        } else {
+            let helper = winseat_core::other_bitness_helper(self.cfg.helper.as_deref()).code(Code::InjectFailed)?;
+            winseat_core::inject_via_helper_early(pid, &helper).code(Code::InjectFailed)?;
+        }
+        eprintln!("winseatd: early injection into pid {pid} done");
+        Ok(())
+    }
+
     pub(crate) fn launch(&self, a: &Args) -> Result<Output> {
         if a.get("width").is_some() || a.get("height").is_some() {
             bail!("width/height are for Linux seats; on Windows the app opens its own window");
         }
-        let spec = procs::parse_launch(a.get("command"), a.get("env"), a.get("cwd"), a.get("find"))?;
+        let mut spec = procs::parse_launch(a.get("command"), a.get("env"), a.get("cwd"), a.get("find"))?;
+        let early = a.bool("early")?.unwrap_or(false);
+        if early {
+            // Tells the hook to load DirectInput itself, so its hooks are in before the app's own
+            // first DirectInput call.
+            spec.env.retain(|(k, _)| !k.eq_ignore_ascii_case(EARLY_ENV));
+            spec.env.push((EARLY_ENV.to_string(), "1".to_string()));
+        }
         if let Some(cwd) = spec.cwd.as_deref().filter(|c| !std::path::Path::new(c).is_dir()) {
             bail!("cwd {cwd:?} is not a directory");
         }
@@ -488,11 +515,19 @@ impl Core {
         let fg_lock = launch::ForegroundLock::lock();
         // Pids alive before the spawn cannot be its descendants (guards against pid reuse).
         let before: BTreeSet<u32> = winutil::process_parents().into_iter().map(|(p, _)| p).collect();
-        let (launched, launched_created) = launch::spawn(&spec)?;
+        let (launched, launched_created, main_thread) = launch::spawn(&spec, early)?;
         eprintln!(
-            "winseatd: launch pid={launched} command={}",
+            "winseatd: launch pid={launched}{} command={}",
+            if early { " early" } else { "" },
             winutil::isolate(&procs::command_line(&spec.argv))
         );
+        if let Some(main_thread) = main_thread {
+            // The hook goes in while the app is still frozen; the app runs (main_thread dropped
+            // or resumed) whatever the outcome, and an error names the running pid.
+            let injected = self.inject_early(launched);
+            main_thread.resume();
+            injected.with_context(|| format!("launched pid {launched} (it keeps running), but early injection failed"))?;
+        }
         let deadline = Instant::now() + Duration::from_millis(spec.timeout_ms);
         // Parent links seen so far: a child keeps linking after its parent exits.
         let mut parents: BTreeMap<u32, u32> = BTreeMap::new();
@@ -546,7 +581,19 @@ impl Core {
                 Pick::None => std::thread::sleep(LAUNCH_POLL),
             }
         };
-        let mut out = self.attach_pid(pid).with_context(|| format!("launched pid {launched}"))?;
+        let attached = self.attach_pid(pid);
+        if early && attached.as_ref().is_err_and(|e| crate::error::code_of(e) == Code::Denied) {
+            // Early injection checked only names and bundled files; the full check on the
+            // running app (its loaded modules) denied it. The hook is already inside, so end
+            // what we started instead of leaving it running.
+            for p in [pid, launched] {
+                if let Some(c) = close::running_created(p) {
+                    close::kill(p, c);
+                }
+            }
+            eprintln!("winseatd: early launch pid={launched} denied on attach; ended it");
+        }
+        let mut out = attached.with_context(|| format!("launched pid {launched}"))?;
         out.data.insert("launched_pid".into(), json!(launched));
         // What `detach {close: true}` may end later: the launched pid, the attached one and the
         // descendants seen so far, with their creation times.

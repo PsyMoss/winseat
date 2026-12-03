@@ -113,6 +113,7 @@ pub fn specs() -> Vec<Value> {
                 "height": { "type": "integer", "minimum": 64, "maximum": 8192, "default": 800, "description": "Linux only." },
                 "env": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Extra environment variables (Linux: WAYLAND_DISPLAY, DISPLAY, XDG_RUNTIME_DIR and the like are set by winseatd and refused here)." },
                 "cwd": { "type": "string", "description": "Windows only: working directory." },
+                "early": { "type": "boolean", "default": false, "description": "Windows only: start the app suspended and load the hook before its first instruction, then let it run. For old DirectInput games that set up input at start (their cooperative level is forced to background, non-exclusive, so they need no focus and read only the virtual devices). Not for games with old copy protection that rejects threads started before the entry point. Anti-cheat files next to the exe are refused before injection, and the app is ended if the full check denies it after start." },
                 "find": {
                     "type": "object",
                     "description": "Windows only: how to find the window.",

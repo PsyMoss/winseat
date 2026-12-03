@@ -188,6 +188,20 @@ pub fn check(p: &winseat_core::win::Process) -> anyhow::Result<()> {
     }
 }
 
+/// Check of a process created suspended for `launch {early: true}`: names and elevation only,
+/// since no module is loaded yet; the full [`check`] runs on attach once the app runs.
+#[cfg(windows)]
+pub fn check_early(p: &winseat_core::win::Process) -> anyhow::Result<()> {
+    match core_deny::check_process_early(p) {
+        Ok(_) => Ok(()),
+        Err(winseat_core::deny::Refusal::Denied(r)) => {
+            let path = p.exe_path().unwrap_or_default();
+            Err(denied(p.pid(), winutil::file_name(&path), r))
+        }
+        Err(winseat_core::deny::Refusal::NotFound(r)) => Err(coded(Code::NotFound, r)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

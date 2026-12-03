@@ -5675,7 +5675,7 @@ dependencies = [
 
 [[package]]
 name = "winseat"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -5684,7 +5684,7 @@ dependencies = [
 
 [[package]]
 name = "winseat-core"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "windows",
@@ -5693,7 +5693,7 @@ dependencies = [
 
 [[package]]
 name = "winseat-hook"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "log",
  "minhook-sys",
@@ -5704,7 +5704,7 @@ dependencies = [
 
 [[package]]
 name = "winseat-panel"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "serde_json",
  "slint",
@@ -5714,18 +5714,18 @@ dependencies = [
 
 [[package]]
 name = "winseat-probe"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "windows-sys 0.59.0",
 ]
 
 [[package]]
 name = "winseat-proto"
-version = "0.1.1"
+version = "0.2.0"
 
 [[package]]
 name = "winseatd"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",

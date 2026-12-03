@@ -479,7 +479,7 @@ mod tests {
                   "game_cursor": null, "title": "מחשבון — Calculator" }
             ],
             "devices": { "mice": 1, "keyboards": 2 },
-            "daemon": { "port": 47800, "pid": 1, "version": "0.1.1" }
+            "daemon": { "port": 47800, "pid": 1, "version": "0.2.0" }
         })
     }
 

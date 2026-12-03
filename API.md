@@ -113,7 +113,7 @@ An overview for people and panels (`winseatd status`, `python -m winseat.panel`)
            "backend": "hook", "owner": "auto", "owner_now": "human", "actions_per_s": 4.2, "queue": 0,
            "clicks": 128, "clicks_delivered": 128, "game_cursor": [320, 240], "busy": false}],
  "devices": {"mice": 1, "keyboards": 1},
- "daemon": {"port": 47800, "pid": 5120, "version": "0.1.1"}}
+ "daemon": {"port": 47800, "pid": 5120, "version": "0.2.0"}}
 ```
 
 | field | meaning |

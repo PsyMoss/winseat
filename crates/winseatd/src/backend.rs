@@ -54,11 +54,15 @@ pub fn owner_of_mode(mode: &str) -> &'static str {
 }
 
 /// Did a hook `click` reply (`ok delivered`) say the game read the click?
+// Only the Windows hook backend answers `ok delivered` / `gcursor`.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn says_delivered(data: Option<&str>) -> bool {
     data.is_some_and(|d| d.split_whitespace().any(|w| w == "delivered"))
 }
 
 /// `<x> <y>` (hook `gcursor` reply data) → the point; anything else → None.
+// Only the Windows hook backend answers `ok delivered` / `gcursor`.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn parse_xy(data: Option<&str>) -> Option<(i32, i32)> {
     let mut it = data?.split_whitespace();
     let (x, y) = (it.next()?.parse().ok()?, it.next()?.parse().ok()?);

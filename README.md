@@ -183,12 +183,7 @@ On a terminal the table uses the panel's dim blue-green colours (lost clicks in 
 piped or redirected output stays plain text. `NO_COLOR` turns colours off, `--color
 auto|always|never` picks by hand.
 
-```
-APP       PID   BITS  OWNER  ACT/S  QUEUE  CLICKS   CURSOR   TITLE
-app-4321  4321  32    agent  4.2    0      128/128  320,240  Heroes of Might and Magic III
-app-5120  5120  64    auto*  0.0    0      0/0      -        Notepad
-mice 1  keyboards 1  winseatd 0.1.1 on 127.0.0.1:47800  (* = you have it now)
-```
+![winseatd status in a terminal: three windows, their owners, counters and delivered clicks](docs/img/terminal-status.png)
 
 OWNER is the configured owner (`agent`, `auto`, `you`); `*` means the person has the app right
 now. ACT/S counts input calls per second over the last 5 s, QUEUE the calls waiting for that app,
@@ -204,14 +199,20 @@ The first that answers wins; otherwise "no running winseatd found; start it with
 
 ### Panel
 
-The same overview as a small window that can stay on screen: `winseat-panel [--top]`, a binary
+![The panel in its compact view: one line per window with the agent | auto | you switch, and w 3  m 1  k 1 below](docs/img/panel-compact.png)
+![The same panel, full view: file, bits and counters per window](docs/img/panel-full.png)
+
+The same overview as a small window that can stay on screen: `winseat-panel [--top] [--full]`, a binary
 next to winseatd (in the release zip / tarball; from source `cargo build --release -p
-winseat-panel`). Click `agent | auto | you` on a row to hand that app over. It finds winseatd the
+winseat-panel`). It opens compact (one line per window); the arrow in the title strip switches
+to the full view, `--full` starts there. `pin` keeps it above other windows; `–` collapses it to
+the mouse icon, a click on the icon opens it again. Click `agent | auto | you` on a row to hand
+that app over. It finds winseatd the
 same way (`--port`, `--token-file`, `--token` only together with `--port`) and shows "winseatd not
 running" while there is none. Made to stay on screen for hours: dim colours on black, the content
 shifts by 1-2 px every 3 minutes and dims to 70 % after a quiet minute (back at once on a change
 or when the pointer is over it). Drag its title strip to move it; the position is remembered in
-`panel.json` next to the token files. `--top` keeps it above other windows.
+`panel.json` next to the token files. `--top` starts it pinned.
 
 The panel is built with [Slint](https://slint.dev) under the Slint Royalty-free Desktop license;
 its About view (the "i" in the title strip) shows the version, "Made with Slint" and the license.

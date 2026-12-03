@@ -1,7 +1,7 @@
 //! Winseat panel: a small window with every app attached to a running winseatd, who owns it and
 //! its counters.
 //!
-//!     winseat-panel [--top] [--port N] [--token-file PATH] [--token T --port N]
+//!     winseat-panel [--top] [--full] [--port N] [--token-file PATH] [--token T --port N]
 //!
 //! Finds winseatd like `winseatd status` does (src/daemon.rs), asks `status` every second on a
 //! background thread and pushes the result to the UI with `slint::invoke_from_event_loop`.
@@ -29,7 +29,7 @@ const POLL: Duration = Duration::from_secs(1);
 /// Burn-in offset and dimming are checked this often.
 const TICK: Duration = Duration::from_millis(500);
 const SLINT_URL: &str = "https://slint.dev";
-const USAGE: &str = "usage: winseat-panel [--top] [--port N] [--token-file PATH] [--token T (needs --port)]";
+const USAGE: &str = "usage: winseat-panel [--top] [--full] [--port N] [--token-file PATH] [--token T (needs --port)]";
 
 #[cfg(windows)]
 const MONO: &str = "Consolas";
@@ -40,6 +40,8 @@ const MONO: &str = "DejaVu Sans Mono";
 
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Args {
+    /// Open the full view (the default is the compact one).
+    full: bool,
     given: Given,
     top: bool,
 }
@@ -58,6 +60,7 @@ fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Option<Args>, S
         };
         match name.as_str() {
             "--top" if inline.is_none() => a.top = true,
+            "--full" if inline.is_none() => a.full = true,
             "--port" => {
                 let v = value(inline, &mut it, &name)?;
                 let p = v.parse::<u16>().ok().filter(|p| *p != 0).ok_or_else(|| format!("bad --port {v:?}"))?;
@@ -105,6 +108,7 @@ struct Shared {
 fn run(args: Args) -> Result<(), slint::PlatformError> {
     let ui = PanelWindow::new()?;
     ui.set_top(args.top);
+    ui.set_compact(!args.full);
     ui.set_version(env!("CARGO_PKG_VERSION").into());
     ui.set_mono_font(MONO.into());
     ui.set_rows(ModelRc::new(VecModel::<RowData>::default()));

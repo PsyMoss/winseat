@@ -1,6 +1,6 @@
 [package]
 name = "winseat-probe"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 license = "MIT"
 description = "Test window for the Winseat end-to-end test: records every input path it receives as JSON lines"

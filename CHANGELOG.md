@@ -3,6 +3,26 @@
 All notable changes. Versions follow [Semantic Versioning](https://semver.org); before 1.0 the API
 may still change between minor versions.
 
+## 0.1.1 (2026-12-03)
+
+Patch: old DirectInput games.
+
+- `launch {early: true}` (Windows): the app starts suspended and the hook loads before its first
+  instruction, so games that set up DirectInput at start (Fallout 2 and alike) run without the
+  foreground and read only virtual input. Anti-cheat files next to the exe are refused before
+  injection; the app is ended if the full check denies it after start.
+- Hand-over without jumps: the hook tracks the game's own cursor (DirectInput motion), so the
+  person and the agent each continue from where it really is; real motion made while the agent
+  had the game is dropped instead of arriving in one burst.
+- Game coordinates on the hook pipe: `map <game_w> <game_h> [gain]` for stretched windows and
+  150 % monitors, `gmove`, `gcursor`, `gsync`, `gclick`. `click` waits until a DirectInput game
+  has read it and answers `ok delivered`.
+- `launch` skips empty helper windows; `detach {close: true}` no longer waits for windowless
+  helpers; no "keeps running" note after a close.
+- Claude Code plugin 0.2.0: `/winseat-setup` connects winseatd as the MCP server; Chrome first,
+  test windows off-screen. OpenCode port and setup for Codex CLI, VS Code and Cline.
+- `examples/demo.py`: YouTube mode, grid layout, throwaway profiles removed afterwards.
+
 ## 0.1.0 (2026-11-28)
 
 First release.

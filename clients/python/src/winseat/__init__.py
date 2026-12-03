@@ -32,7 +32,7 @@ from .errors import (
 from .http import DEFAULT_URL, TOKEN_HEADER, Client, Screenshot
 from .pipe import PipeClient
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 
 __all__ = [
     "__version__",

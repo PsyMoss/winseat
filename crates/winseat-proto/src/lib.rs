@@ -405,6 +405,26 @@ pub enum Command {
     /// real foreground window, activate `hwnd` (a window of another process); reply
     /// `ok gave=1` or `ok gave=0`. Older hooks answer `err unknown command`.
     FocusTo(u64),
+    /// Game coordinates (extension) for games that read DirectInput mouse motion: `map` queries
+    /// the mapping, `map off` drops it, `map <game_w> <game_h> [gain_percent]` sets the game's
+    /// logical size (e.g. 640 480; the picture may be stretched into a bigger window) and the
+    /// game's mouse speed (100 = one unit of motion moves its cursor one game pixel).
+    Map(Option<GameMap>),
+    MapOff,
+    /// Move the virtual cursor to a point in GAME pixels (extension; needs `map`).
+    GMove { x: i32, y: i32 },
+    /// Where the game's cursor is, in game pixels, as far as winseat fed it (extension).
+    GCursor,
+    /// Tell the hook where the game's cursor really is (extension), e.g. read by a game script.
+    GSync { x: i32, y: i32 },
+}
+
+/// `map <game_w> <game_h> [gain_percent]`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GameMap {
+    pub w: i32,
+    pub h: i32,
+    pub gain_pct: u32,
 }
 
 /// Parse a window handle in hex (`0x` prefix optional), non-zero.
@@ -503,7 +523,7 @@ pub fn parse(line: &str) -> Result<Command, ParseError> {
             max_args(n, &args, 1)?;
             Command::Up(parse_button(&args)?)
         }
-        "click" => {
+        "click" | "gclick" => {
             max_args(n, &args, 2)?;
             Command::Click {
                 button: parse_button(&args)?,
@@ -528,6 +548,41 @@ pub fn parse(line: &str) -> Result<Command, ParseError> {
         "wake" => {
             max_args(n, &args, 0)?;
             Command::Wake
+        }
+        "map" => {
+            max_args(n, &args, 3)?;
+            match args.as_slice() {
+                [] => Command::Map(None),
+                [off] if off.eq_ignore_ascii_case("off") => Command::MapOff,
+                [w, h, rest @ ..] => {
+                    let w = parse_i32(w, "game_w")?;
+                    let h = parse_i32(h, "game_h")?;
+                    if !(16..=16384).contains(&w) || !(16..=16384).contains(&h) {
+                        return Err(ParseError::new("game size must be 16..16384"));
+                    }
+                    let gain_pct = match rest.first() {
+                        None => 100,
+                        Some(g) => match g.parse::<u32>() {
+                            Ok(v) if (10..=1000).contains(&v) => v,
+                            _ => return Err(ParseError::new(format!("bad gain_percent '{g}' (10..1000)"))),
+                        },
+                    };
+                    Command::Map(Some(GameMap { w, h, gain_pct }))
+                }
+                _ => return Err(ParseError::new("map: give nothing, 'off', or <game_w> <game_h> [gain_percent]")),
+            }
+        }
+        "gmove" => {
+            max_args(n, &args, 2)?;
+            Command::GMove { x: parse_i32(arg(&args, 0, "x")?, "x")?, y: parse_i32(arg(&args, 1, "y")?, "y")? }
+        }
+        "gcursor" => {
+            max_args(n, &args, 0)?;
+            Command::GCursor
+        }
+        "gsync" => {
+            max_args(n, &args, 2)?;
+            Command::GSync { x: parse_i32(arg(&args, 0, "x")?, "x")?, y: parse_i32(arg(&args, 1, "y")?, "y")? }
         }
         "state" => {
             max_args(n, &args, 0)?;
@@ -576,6 +631,12 @@ impl fmt::Display for Command {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Command::Mode(m) => write!(f, "mode {m}"),
+            Command::Map(None) => write!(f, "map"),
+            Command::Map(Some(m)) => write!(f, "map {} {} {}", m.w, m.h, m.gain_pct),
+            Command::MapOff => write!(f, "map off"),
+            Command::GMove { x, y } => write!(f, "gmove {x} {y}"),
+            Command::GCursor => write!(f, "gcursor"),
+            Command::GSync { x, y } => write!(f, "gsync {x} {y}"),
             Command::Move { x, y } => write!(f, "move {x} {y}"),
             Command::Down(b) => write!(f, "down {b}"),
             Command::Up(b) => write!(f, "up {b}"),
@@ -962,5 +1023,23 @@ mod tests {
         assert_eq!(parse_bool("on"), Some(true));
         assert_eq!(parse_bool("0"), Some(false));
         assert_eq!(parse_bool("maybe"), None);
+    }
+
+    #[test]
+    fn game_coordinate_commands() {
+        assert_eq!(parse("map").unwrap(), Command::Map(None));
+        assert_eq!(parse("map off").unwrap(), Command::MapOff);
+        assert_eq!(parse("map 640 480").unwrap(), Command::Map(Some(GameMap { w: 640, h: 480, gain_pct: 100 })));
+        assert_eq!(parse("map 640 480 150").unwrap(), Command::Map(Some(GameMap { w: 640, h: 480, gain_pct: 150 })));
+        assert!(parse("map 640").is_err());
+        assert!(parse("map 0 480").is_err());
+        assert!(parse("map 640 480 5").is_err());
+        assert_eq!(parse("gmove 320 240").unwrap(), Command::GMove { x: 320, y: 240 });
+        assert_eq!(parse("gcursor").unwrap(), Command::GCursor);
+        assert_eq!(parse("gsync 1 2").unwrap(), Command::GSync { x: 1, y: 2 });
+        assert_eq!(parse("gclick left 50").unwrap(), Command::Click { button: Button::Left, hold_ms: 50 });
+        for c in ["map", "map off", "map 640 480 150", "gmove 3 4", "gcursor", "gsync 5 6"] {
+            assert_eq!(parse(c).unwrap().to_string(), c);
+        }
     }
 }

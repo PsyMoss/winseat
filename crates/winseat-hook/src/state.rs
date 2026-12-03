@@ -7,7 +7,7 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
-use winseat_proto::{Button, Key, Mode, StateInfo};
+use winseat_proto::{Button, GameMap, Key, Mode, StateInfo};
 use windows_sys::Win32::System::SystemInformation::GetTickCount;
 
 // DirectInput mouse offsets (DIMOFS_*).
@@ -75,6 +75,22 @@ pub struct State {
     pub di_last_y: i32,
     /// Vertical wheel delta not yet reported through DirectInput GetDeviceState (lZ).
     pub di_wheel: i32,
+    /// Game coordinates (`map`): the game's logical size and mouse gain; None = 1:1 client px.
+    pub map: Option<GameMap>,
+    /// Where the game's cursor is, in game units: everything it read through DirectInput
+    /// motion, ours and the person's. Virtual moves send the difference to this point, so a
+    /// hand-over between the person and the agent never makes the cursor jump.
+    pub gx: f64,
+    pub gy: f64,
+    pub g_known: bool,
+    /// Rounding remainder of motion not sent yet (game gain != 100 %).
+    g_frac_x: f64,
+    g_frac_y: f64,
+    /// Motion (DirectInput units) not yet reported through GetDeviceState (lX/lY).
+    di_pdx: i32,
+    di_pdy: i32,
+    /// Mouse reads the game made through DirectInput while virtual input was on (delivery ack).
+    pub di_reads: u32,
     pub seq: u32,
     /// Virtual window messages posted but not yet seen by the window proc.
     pub pending: VecDeque<(u32, usize, isize)>,
@@ -101,6 +117,15 @@ impl State {
             di_last_x: 0,
             di_last_y: 0,
             di_wheel: 0,
+            map: None,
+            gx: 0.0,
+            gy: 0.0,
+            g_known: false,
+            g_frac_x: 0.0,
+            g_frac_y: 0.0,
+            di_pdx: 0,
+            di_pdy: 0,
+            di_reads: 0,
             seq: 0,
             pending: VecDeque::new(),
             raw: VecDeque::new(),
@@ -241,7 +266,7 @@ impl State {
 
     /// Mouse delta since the last DirectInput GetDeviceState.
     pub fn take_di_delta(&mut self) -> (i32, i32) {
-        let d = (self.x - self.di_last_x, self.y - self.di_last_y);
+        let d = (std::mem::take(&mut self.di_pdx), std::mem::take(&mut self.di_pdy));
         self.di_last_x = self.x;
         self.di_last_y = self.y;
         d
@@ -256,6 +281,109 @@ impl State {
     /// Wheel delta since the last DirectInput GetDeviceState (lZ).
     pub fn take_di_wheel(&mut self) -> i32 {
         std::mem::take(&mut self.di_wheel)
+    }
+
+    fn gain(&self) -> f64 {
+        self.map.map_or(1.0, |m| m.gain_pct as f64 / 100.0)
+    }
+
+    /// Keeps the tracked game cursor inside the game picture (games clamp their cursor too).
+    fn clamp_g(&mut self) {
+        if let Some(m) = self.map {
+            self.gx = self.gx.clamp(0.0, (m.w - 1) as f64);
+            self.gy = self.gy.clamp(0.0, (m.h - 1) as f64);
+        }
+    }
+
+    /// Client point → game point (the picture is fitted into the client area keeping its
+    /// aspect, centered). Without `map`: the same numbers.
+    pub fn client_to_game(&self, x: i32, y: i32, cw: i32, ch: i32) -> (f64, f64) {
+        match self.map {
+            Some(m) if cw > 0 && ch > 0 => {
+                let (k, ox, oy) = fit(m, cw, ch);
+                ((x as f64 - ox) / k, (y as f64 - oy) / k)
+            }
+            _ => (x as f64, y as f64),
+        }
+    }
+
+    /// Game point → client point (inverse of [`State::client_to_game`]).
+    pub fn game_to_client(&self, gx: f64, gy: f64, cw: i32, ch: i32) -> (i32, i32) {
+        match self.map {
+            Some(m) if cw > 0 && ch > 0 => {
+                let (k, ox, oy) = fit(m, cw, ch);
+                ((gx * k + ox).round() as i32, (gy * k + oy).round() as i32)
+            }
+            _ => (gx.round() as i32, gy.round() as i32),
+        }
+    }
+
+    /// Sets the game mapping; the tracked cursor starts at the picture's center (`gsync` can
+    /// correct it).
+    pub fn set_map(&mut self, m: Option<GameMap>) {
+        self.map = m;
+        if let Some(m) = m {
+            self.gx = (m.w / 2) as f64;
+            self.gy = (m.h / 2) as f64;
+        } else {
+            self.gx = self.x as f64;
+            self.gy = self.y as f64;
+        }
+        self.g_known = true;
+        self.g_frac_x = 0.0;
+        self.g_frac_y = 0.0;
+    }
+
+    /// The game's cursor is really at (x, y) game pixels.
+    pub fn sync_game(&mut self, x: i32, y: i32) {
+        self.gx = x as f64;
+        self.gy = y as f64;
+        self.g_known = true;
+        self.clamp_g();
+    }
+
+    /// Virtual motion that brings the game's cursor to game point (tx, ty): queued for
+    /// DirectInput (state and buffered data) in the game's motion units. Returns the motion.
+    pub fn motion_to_game(&mut self, tx: f64, ty: f64) -> (i32, i32) {
+        if !self.g_known {
+            // Before any map or sync: start where the virtual cursor is (the old behaviour).
+            self.gx = self.x as f64;
+            self.gy = self.y as f64;
+            self.g_known = true;
+        }
+        let (tx, ty) = match self.map {
+            Some(m) => (tx.clamp(0.0, (m.w - 1) as f64), ty.clamp(0.0, (m.h - 1) as f64)),
+            None => (tx, ty),
+        };
+        let g = self.gain();
+        let wx = (tx - self.gx) / g + self.g_frac_x;
+        let wy = (ty - self.gy) / g + self.g_frac_y;
+        let (dx, dy) = (wx.round() as i32, wy.round() as i32);
+        self.g_frac_x = wx - dx as f64;
+        self.g_frac_y = wy - dy as f64;
+        self.gx += dx as f64 * g;
+        self.gy += dy as f64 * g;
+        self.clamp_g();
+        self.di_pdx = self.di_pdx.saturating_add(dx);
+        self.di_pdy = self.di_pdy.saturating_add(dy);
+        if dx != 0 {
+            self.push_mouse_event(DIMOFS_X, dx as u32);
+        }
+        if dy != 0 {
+            self.push_mouse_event(DIMOFS_Y, dy as u32);
+        }
+        (dx, dy)
+    }
+
+    /// Real motion the game read while the person had it: keep the tracked cursor in step.
+    pub fn track_real(&mut self, dx: i32, dy: i32) {
+        if !self.g_known {
+            return;
+        }
+        let g = self.gain();
+        self.gx += dx as f64 * g;
+        self.gy += dy as f64 * g;
+        self.clamp_g();
     }
 
     /// Moves the virtual cursor without generating DirectInput motion (game's SetCursorPos).
@@ -358,6 +486,13 @@ impl State {
             hwnd: self.hwnd as u64,
         }
     }
+}
+
+/// Aspect fit of the game picture into a cw x ch client: (pixels per game pixel, x offset,
+/// y offset).
+pub fn fit(m: GameMap, cw: i32, ch: i32) -> (f64, f64, f64) {
+    let k = (cw as f64 / m.w as f64).min(ch as f64 / m.h as f64);
+    (k, (cw as f64 - m.w as f64 * k) / 2.0, (ch as f64 - m.h as f64 * k) / 2.0)
 }
 
 static STATE: Mutex<State> = Mutex::new(State::new());

@@ -120,7 +120,7 @@ component CompactRow inherits Rectangle {
     in property <RowData> data;
     in property <int> ox;
     callback set-owner(string, string);
-    height: 30px;
+    height: 26px;
 
     HorizontalLayout {
         padding-left: 12px + root.ox * 1px;
@@ -308,7 +308,7 @@ export component PanelWindow inherits Window {
     // Collapsed to the mouse icon (the "–" glyph); a click on the icon opens the panel again.
     in-out property <bool> mini;
     // Compact list: one line per window (name and owner switch); the arrow toggles it.
-    in-out property <bool> compact;
+    in-out property <bool> compact: true;
     in property <string> devices-short;
     out property <bool> hovering: hover.has-hover;
 
@@ -328,7 +328,7 @@ export component PanelWindow inherits Window {
     always-on-top: root.top;
     // Transparent window: the panel draws its own rounded black card, 90 % opaque.
     background: transparent;
-    width: root.mini ? 48px : 440px;
+    width: root.mini ? 48px : (root.compact ? 250px : 440px);
     height: root.mini ? 48px : body.preferred-height;
 
     // Width of one monospace character, for the gaps of the counters line.
@@ -396,7 +396,7 @@ export component PanelWindow inherits Window {
                             horizontal-stretch: 1;
                         }
                         Text {
-                            text: root.running ? root.windows-text : "";
+                            text: root.running && !root.compact ? root.windows-text : "";
                             font-size: 11px;
                             color: #61797a;
                             vertical-alignment: center;
@@ -523,8 +523,8 @@ export component PanelWindow inherits Window {
                 HorizontalLayout {
                     padding-left: 12px + root.ox * 1px;
                     padding-right: 12px - root.ox * 1px;
-                    padding-top: 8px;
-                    padding-bottom: 12px;
+                    padding-top: root.compact ? 5px : 8px;
+                    padding-bottom: root.compact ? 7px : 12px;
                     Text {
                         text: root.running && !root.about ? (root.compact ? root.devices-short : root.devices-text) : " ";
                         font-size: 11px;
@@ -535,7 +535,7 @@ export component PanelWindow inherits Window {
                         horizontal-stretch: 1;
                     }
                     Text {
-                        text: root.running && !root.about ? root.address-text : "";
+                        text: root.running && !root.about && !root.compact ? root.address-text : "";
                         font-size: 11px;
                         color: #61797a;
                         horizontal-stretch: 0;

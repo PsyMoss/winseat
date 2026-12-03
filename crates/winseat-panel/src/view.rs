@@ -42,7 +42,7 @@ pub struct PanelView {
     pub windows: String,
     /// `mice N   keyboards N`.
     pub devices: String,
-    /// The same for the compact view: `m 1  k 1`.
+    /// The compact view's footer: windows, mice, keyboards, `w 1  m 1  k 1`.
     pub devices_short: String,
     /// `127.0.0.1:PORT`.
     pub address: String,
@@ -54,7 +54,7 @@ pub fn panel_view(status: &Value, port: u16) -> PanelView {
     PanelView {
         windows: windows_label(rows.len()),
         devices: format!("mice {}{GAP}keyboards {}", count(&dev["mice"]), count(&dev["keyboards"])),
-        devices_short: format!("m {}  k {}", count(&dev["mice"]), count(&dev["keyboards"])),
+        devices_short: format!("w {}  m {}  k {}", rows.len(), count(&dev["mice"]), count(&dev["keyboards"])),
         address: format!("127.0.0.1:{port}"),
         rows,
     }

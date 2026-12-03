@@ -1,6 +1,6 @@
 [package]
 name = "winseatd"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2024"
 license = "AGPL-3.0-only"
 description = "Winseat agent daemon: HTTP/JSON and MCP (stdio) doors over attach/launch, screenshot and input"

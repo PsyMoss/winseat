@@ -33,7 +33,7 @@ from .errors import (
 from .http import DEFAULT_URL, TOKEN_HEADER, Client, Screenshot
 from .pipe import PipeClient
 
-__version__ = "0.1.1"
+__version__ = "0.2.0"
 
 __all__ = [
     "__version__",

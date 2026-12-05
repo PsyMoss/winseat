@@ -21,6 +21,13 @@ const CONNECT_TIMEOUT: Duration = Duration::from_millis(500);
 /// `status` never waits behind input calls; a panel should not hang on a stuck daemon.
 const REPLY_TIMEOUT: Duration = Duration::from_secs(5);
 pub const NOT_RUNNING: &str = "no running winseatd found; start it with `winseatd serve`";
+/// Start of the error [`post`] returns when the daemon refuses the token (HTTP 401).
+pub const UNAUTHORIZED: &str = "unauthorized: ";
+
+/// A daemon answered but refused the token: running, just not reachable with that token file.
+pub fn rejected_token(port: u16) -> String {
+    format!("winseatd on 127.0.0.1:{port} rejected the token (stale token file?)")
+}
 
 /// A running winseatd.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,14 +88,19 @@ fn exchange(d: &Daemon, tool: &str, args: &Value) -> io::Result<Vec<u8>> {
     Ok(raw)
 }
 
-/// Call `tool` on the daemon; `{ok:false}` replies become errors `code: message`.
+/// Call `tool` on the daemon; `{ok:false}` replies become errors `code: message` (HTTP 401
+/// always as `unauthorized: ...`, see [`UNAUTHORIZED`]).
 pub fn post(d: &Daemon, tool: &str, args: &Value) -> Result<Value, String> {
     let raw = exchange(d, tool, args).map_err(|e| e.to_string())?;
     let (status, body) = parse_reply(&raw)?;
     if body["ok"] == true {
         return Ok(body);
     }
-    let code = body["code"].as_str().map(str::to_string).unwrap_or_else(|| format!("HTTP {status}"));
+    let code = match body["code"].as_str() {
+        _ if status == 401 => "unauthorized".to_string(),
+        Some(c) => c.to_string(),
+        None => format!("HTTP {status}"),
+    };
     Err(format!("{}: {}", clean(&code), clean(body["error"].as_str().unwrap_or("request failed"))))
 }
 
@@ -196,6 +208,7 @@ pub fn candidates(g: &Given, dir: Option<&Path>) -> Result<Vec<Daemon>, String> 
 
 /// Every daemon for which `probe` (normally [`status`]) succeeds, with its reply, in candidate
 /// order. All candidates are asked at once: a dead port can take the whole connect timeout.
+/// None answers: [`NOT_RUNNING`], or [`rejected_token`] when one refused the token.
 pub fn find_all(
     g: &Given,
     dir: Option<&Path>,
@@ -210,16 +223,24 @@ pub fn find_all(
     });
     let mut found = Vec::new();
     let mut last_err = None;
+    let mut rejected = None;
     for (d, r) in cands.into_iter().zip(replies) {
         match r {
             Ok(v) => found.push((d, v)),
-            Err(e) => last_err = Some(format!("winseatd on 127.0.0.1:{}: {e}", d.port)),
+            Err(e) => {
+                if e.starts_with(UNAUTHORIZED) {
+                    rejected = rejected.or(Some(d.port));
+                }
+                last_err = Some(format!("winseatd on 127.0.0.1:{}: {e}", d.port));
+            }
         }
     }
-    match last_err {
+    match (last_err, rejected) {
         _ if !found.is_empty() => Ok(found),
         // Asked for one port: say what went wrong there.
-        Some(e) if explicit => Err(e),
+        (Some(e), _) if explicit => Err(e),
+        // Something runs, but our token file is not its token.
+        (_, Some(port)) => Err(rejected_token(port)),
         _ => Err(NOT_RUNNING.into()),
     }
 }
@@ -367,6 +388,36 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_token_is_not_reported_as_not_running() {
+        let dir = temp_dir("stale");
+        token(&dir, 51000, "stale", 1000);
+        token(&dir, 52000, "other", 2000);
+        let probe = |d: &Daemon| -> Result<Value, String> {
+            match d.port {
+                51000 => Err(format!("{UNAUTHORIZED}missing or wrong X-Winseat-Token header")),
+                _ => Err("connection refused".to_string()),
+            }
+        };
+        let e = find_all(&Given::default(), Some(&dir), probe).unwrap_err();
+        assert_eq!(e, rejected_token(51000));
+        assert!(e.contains("127.0.0.1:51000") && e.contains("rejected the token"), "{e}");
+        // Another daemon answering still wins.
+        let found = find_all(&Given::default(), Some(&dir), |d| match d.port {
+            51000 => Err(format!("{UNAUTHORIZED}bad token")),
+            52000 => Ok(json!({"ok": true})),
+            _ => Err("connection refused".into()),
+        })
+        .unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].0.port, 52000);
+        // An explicit port still says what went wrong there.
+        let one = Given { port: Some(51000), ..Given::default() };
+        let e = find_all(&one, Some(&dir), probe).unwrap_err();
+        assert!(e.contains("127.0.0.1:51000") && e.contains(UNAUTHORIZED), "{e}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn typed_token_only_with_typed_port() {
         let dir = temp_dir("typed");
         token(&dir, 47800, "from-file", 1000);
@@ -472,22 +523,26 @@ mod tests {
         let l = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = l.local_addr().unwrap().port();
         let server = std::thread::spawn(move || {
-            for reply in [
-                "{\"ok\":true,\"apps\":[]}",
-                "{\"ok\":false,\"code\":\"unauthorized\",\"error\":\"bad\\u001b[31m token\"}",
+            for (head, reply) in [
+                ("200 OK", "{\"ok\":true,\"apps\":[]}"),
+                ("200 OK", "{\"ok\":false,\"code\":\"unauthorized\",\"error\":\"bad\\u001b[31m token\"}"),
+                // An older daemon: 401 without a code.
+                ("401 Unauthorized", "{\"ok\":false,\"error\":\"wrong token\"}"),
             ] {
                 let (mut s, _) = l.accept().unwrap();
                 let mut buf = [0u8; 4096];
                 let n = s.read(&mut buf).unwrap();
                 let req = String::from_utf8_lossy(&buf[..n]).to_string();
                 assert!(req.contains("X-Winseat-Token: tok\r\n"), "{req}");
-                let out = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{reply}", reply.len());
+                let out = format!("HTTP/1.1 {head}\r\nContent-Length: {}\r\n\r\n{reply}", reply.len());
                 s.write_all(out.as_bytes()).unwrap();
             }
         });
         let d = Daemon { port, token: Some("tok".into()) };
         assert_eq!(status(&d).unwrap()["apps"], json!([]));
         assert_eq!(status(&d).unwrap_err(), "unauthorized: bad[31m token");
+        let e = status(&d).unwrap_err();
+        assert!(e.starts_with(UNAUTHORIZED), "{e}");
         server.join().unwrap();
     }
 

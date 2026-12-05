@@ -104,8 +104,10 @@ impl App {
     }
 
     /// Release what the agent still holds (keys from `key_down`, buttons per `state`), then
-    /// hand the app to the human (`mode human`). Best effort: every step is tried.
-    fn release(&self) -> Result<()> {
+    /// hand the app to the human (`mode human`). While other clients (another winseatd) use
+    /// the hook, only our own keys are released and the mode is left to them: Ok(false).
+    /// Best effort: every step is tried.
+    fn release(&self) -> Result<bool> {
         self.verify()?;
         let mut errs: Vec<anyhow::Error> = Vec::new();
         let keys: Vec<Key> = lock(&self.held_keys).clone();
@@ -114,7 +116,17 @@ impl App {
                 errs.push(e);
             }
         }
+        let mut hand_back = true;
         match self.hook_state() {
+            Ok(st) if !hand_back_on_close(st.clients) => {
+                hand_back = false;
+                eprintln!(
+                    "winseatd: {}: {} other client(s) still use the hook; its mode stays {}",
+                    self.id,
+                    st.clients.saturating_sub(1),
+                    st.mode
+                );
+            }
             Ok(st) => {
                 for b in [Button::Left, Button::Right, Button::Middle] {
                     if st.buttons & b.bit() != 0 {
@@ -126,12 +138,14 @@ impl App {
             }
             Err(e) => errs.push(e),
         }
-        if let Err(e) = self.cmd(Command::Mode(Mode::Human)) {
-            errs.push(e);
+        if hand_back {
+            if let Err(e) = self.cmd(Command::Mode(Mode::Human)) {
+                errs.push(e);
+            }
         }
         match errs.into_iter().next() {
             Some(e) => Err(e),
-            None => Ok(()),
+            None => Ok(hand_back),
         }
     }
 
@@ -390,13 +404,18 @@ impl AppOps for App {
     }
 
     /// Detach / winseatd exit: release held keys and buttons, then `mode human`, so the app is
-    /// never left in bot mode with input held down.
+    /// never left in bot mode with input held down (unless another client still drives it).
     fn close(&self) -> Value {
-        if let Err(e) = self.release() {
-            eprintln!("winseatd: releasing {} failed: {e:#}", self.id);
-        }
+        let note = match self.release() {
+            Ok(false) => "hook stays loaded in the app (our keys released; other clients still use it, mode left to them)",
+            Ok(true) => "hook stays loaded in the app (input released, mode human)",
+            Err(e) => {
+                eprintln!("winseatd: releasing {} failed: {e:#}", self.id);
+                "hook stays loaded in the app (input released, mode human)"
+            }
+        };
         *lock(&self.conn) = None;
-        json!({ "note": "hook stays loaded in the app (input released, mode human)" })
+        json!({ "note": note })
     }
 
     fn launched(&self) -> bool {
@@ -525,13 +544,21 @@ impl Core {
             true
         };
         let app = Arc::new(App::new(pid, created));
-        app.hook_state().context("the hook pipe exists but does not answer `state`")?;
+        let st = app.hook_state().context("the hook pipe exists but does not answer `state`")?;
         drop(process);
         let app = {
             let mut apps = lock(&self.apps);
             apps.entry(id).or_insert(app).clone()
         };
-        attach_reply(&app, injected, false)
+        let warning = shared_hook_warning(st.clients);
+        if let Some(w) = &warning {
+            eprintln!("winseatd: attach {}: warning: {w}", app.id);
+        }
+        let mut out = attach_reply(&app, injected, false)?;
+        if let Some(w) = warning {
+            out.data.insert("warning".into(), json!(w));
+        }
+        Ok(out)
     }
 
     /// `launch {command, env?, cwd?, find?}`: start the app without activating it, wait for its
@@ -779,6 +806,25 @@ fn human_has_it(st: &StateInfo) -> bool {
     }
 }
 
+/// On detach / exit: give the app back to the human (`mode human`, buttons up)? Only when we are
+/// the hook's last client; `clients` is the count from `state` (us included; 0 = an older hook
+/// that does not report it, treated as "only us").
+fn hand_back_on_close(clients: u32) -> bool {
+    clients <= 1
+}
+
+/// `attach` to a hook that other clients (another winseatd, another agent) already use: they
+/// share its mode, so either can take the app from the other.
+fn shared_hook_warning(clients: u32) -> Option<String> {
+    let others = clients.saturating_sub(1);
+    (others > 0).then(|| {
+        format!(
+            "{others} other client(s) already use this app's hook (another winseatd or agent?); \
+             they share its owner/mode, so one can take the app from the other"
+        )
+    })
+}
+
 fn pid_by_title(title: &str) -> Result<u32> {
     if title.trim().is_empty() {
         bail!("title must not be empty");
@@ -954,7 +1000,7 @@ mod tests {
 
     #[test]
     fn ownership() {
-        let st = |mode, focus_lock, hwnd| StateInfo { mode, x: 0, y: 0, buttons: 0, focus_lock, hwnd };
+        let st = |mode, focus_lock, hwnd| StateInfo { mode, x: 0, y: 0, buttons: 0, focus_lock, hwnd, clients: 0 };
         assert!(!human_has_it(&st(Mode::Bot, true, 1)));
         assert!(!human_has_it(&st(Mode::Bot, false, 0)));
         assert!(human_has_it(&st(Mode::Human, false, 1)));
@@ -969,6 +1015,19 @@ mod tests {
         for (mode, api) in [(Mode::Bot, "agent"), (Mode::Auto, "auto"), (Mode::Human, "human")] {
             assert_eq!(owner_of_mode(mode.as_str()), api);
         }
+    }
+
+    #[test]
+    fn shared_hook() {
+        // Only us (or an older hook that does not count): hand back, no warning.
+        assert!(hand_back_on_close(0));
+        assert!(hand_back_on_close(1));
+        assert_eq!(shared_hook_warning(0), None);
+        assert_eq!(shared_hook_warning(1), None);
+        // Another winseatd is connected: leave the mode to it, warn on attach.
+        assert!(!hand_back_on_close(2));
+        let w = shared_hook_warning(3).unwrap();
+        assert!(w.starts_with("2 other client(s)"), "{w}");
     }
 
     #[test]

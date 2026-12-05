@@ -129,13 +129,15 @@ mod sys {
     /// `cargo build` (`dir` = `target\<profile>`).
     pub fn helper_candidates(dir: &Path, other64: bool) -> Vec<PathBuf> {
         let mut out = vec![dir.join(if other64 { "x64" } else { "x86" }).join("winseat.exe")];
+        // Only inside a real cargo `target` folder: elsewhere (an install in C:\Winseat) these
+        // paths would land in folders any user can create, e.g. C:\i686-pc-windows-msvc.
+        let is_target = |p: &Path| p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("target"));
         if let Some(profile) = dir.file_name() {
             let triple = target_for(other64);
-            if let Some(target) = dir.parent().and_then(Path::parent) {
-                out.push(target.join(triple).join(profile).join("winseat.exe"));
-            }
-            if let Some(target) = dir.parent() {
-                out.push(target.join(triple).join(profile).join("winseat.exe"));
+            for target in [dir.parent().and_then(Path::parent), dir.parent()].into_iter().flatten() {
+                if is_target(target) {
+                    out.push(target.join(triple).join(profile).join("winseat.exe"));
+                }
             }
         }
         out
@@ -221,8 +223,10 @@ mod sys {
                 other.contains(&PathBuf::from(r"C:\repo\target\x86_64-pc-windows-msvc\release\winseat.exe")),
                 "{other:?}"
             );
-            // A folder at the root: only the release-layout candidate and what its parent gives.
+            // Outside a cargo `target` folder: only the release layout, never C:\<triple>\...
             assert_eq!(exe(Path::new(r"C:\")), vec![PathBuf::from(r"C:\x86\winseat.exe")]);
+            assert_eq!(exe(Path::new(r"C:\Winseat")), vec![PathBuf::from(r"C:\Winseat\x86\winseat.exe")]);
+            assert_eq!(exe(Path::new(r"C:\Tools\Winseat")), vec![PathBuf::from(r"C:\Tools\Winseat\x86\winseat.exe")]);
         }
     }
 }

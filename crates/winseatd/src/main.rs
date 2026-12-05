@@ -158,6 +158,7 @@ fn install_ctrl_handler(core: Arc<Core>) {
             eprintln!("winseatd: exit requested; releasing the attached apps");
             core.shutdown();
         }
+        startup::remove_own_token();
         std::process::exit(0);
     }
     let _ = CORE.set(core);
@@ -254,6 +255,18 @@ fn serve(cli: &Cli, core: Arc<Core>) -> Result<()> {
     let port = listener.local_addr()?.port();
     core.set_port(port);
     let (token, token_file) = resolve_token(cli, port)?;
+    // Our own default token file goes away on a clean exit.
+    if cli.token.is_none() && cli.token_file.is_none() {
+        if let Some(p) = &token_file {
+            startup::remember_own_token(p.clone());
+        }
+    }
+    // Token files of dead daemons pile up: clear them in the background (connects can be slow).
+    if let Some(dir) = startup::data_dir() {
+        let _ = std::thread::Builder::new()
+            .name("stale-tokens".into())
+            .spawn(move || startup::remove_stale_tokens(&dir, port));
+    }
     let (pid, bits) = (std::process::id(), startup::self_bits());
     if let Some(rf) = &cli.ready_file {
         let json = startup::ready_json(port, pid, bits, token_file.as_deref());
@@ -305,7 +318,11 @@ fn main() -> ExitCode {
     install_ctrl_handler(core.clone());
     if let Some(pid) = cli.parent_pid {
         let c = core.clone();
-        if let Err(e) = watch_parent(pid, move || c.shutdown()) {
+        let on_exit = move || {
+            c.shutdown();
+            startup::remove_own_token();
+        };
+        if let Err(e) = watch_parent(pid, on_exit) {
             eprintln!("winseatd: error: {e:#}");
             return ExitCode::FAILURE;
         }
@@ -316,6 +333,7 @@ fn main() -> ExitCode {
         _ => serve(&cli, core.clone()),
     };
     core.shutdown();
+    startup::remove_own_token();
     match r {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

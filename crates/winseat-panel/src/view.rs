@@ -44,20 +44,27 @@ pub struct PanelView {
     pub devices: String,
     /// The compact view's footer: windows, mice, keyboards, `w 1  m 1  k 1`.
     pub devices_short: String,
-    /// `127.0.0.1:PORT`.
+    /// `127.0.0.1:PORT`, more daemons as `127.0.0.1:47800, :62334`.
     pub address: String,
 }
 
-pub fn panel_view(status: &Value, port: u16) -> PanelView {
+pub fn panel_view(status: &Value, ports: &[u16]) -> PanelView {
     let rows: Vec<RowView> = status["apps"].as_array().map(|a| a.iter().map(row_view).collect()).unwrap_or_default();
     let dev = &status["devices"];
     PanelView {
         windows: windows_label(rows.len()),
         devices: format!("mice {}{GAP}keyboards {}", count(&dev["mice"]), count(&dev["keyboards"])),
         devices_short: format!("w {}  m {}  k {}", rows.len(), count(&dev["mice"]), count(&dev["keyboards"])),
-        address: format!("127.0.0.1:{port}"),
+        address: address_text(ports),
         rows,
     }
+}
+
+/// `127.0.0.1:47800, :62334`.
+pub fn address_text(ports: &[u16]) -> String {
+    let parts: Vec<String> =
+        ports.iter().enumerate().map(|(i, p)| if i == 0 { format!("127.0.0.1:{p}") } else { format!(":{p}") }).collect();
+    parts.join(", ")
 }
 
 pub fn row_view(app: &Value) -> RowView {
@@ -75,7 +82,7 @@ pub fn row_view(app: &Value) -> RowView {
 }
 
 /// A string (control characters removed) or a number as text; anything else is empty.
-fn text(v: &Value) -> String {
+pub fn text(v: &Value) -> String {
     match v {
         Value::String(s) => clean(s),
         Value::Number(n) => n.to_string(),
@@ -314,16 +321,17 @@ mod tests {
             "devices": {"mice": 1, "keyboards": 2},
             "daemon": {"port": 47800}
         });
-        let v = panel_view(&s, 47800);
+        let v = panel_view(&s, &[47800]);
         assert_eq!(v.windows, "2 windows");
         assert_eq!(v.devices, "mice 1   keyboards 2");
         assert_eq!(v.address, "127.0.0.1:47800");
+        assert_eq!(address_text(&[47800, 62334, 51000]), "127.0.0.1:47800, :62334, :51000");
         assert_eq!(v.rows.len(), 2);
         assert!(v.rows[1].rtl);
         assert_eq!(v.rows[1].owner, "agent");
         assert_eq!(windows_label(1), "1 window");
         assert_eq!(windows_label(0), "0 windows");
-        let none = panel_view(&json!({"ok": true}), 1);
+        let none = panel_view(&json!({"ok": true}), &[1]);
         assert_eq!((none.rows.len(), none.devices.as_str()), (0, "mice 0   keyboards 0"));
     }
 

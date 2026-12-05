@@ -3,6 +3,13 @@
 All notable changes. Versions follow [Semantic Versioning](https://semver.org); before 1.0 the API
 may still change between minor versions.
 
+## Unreleased
+
+- `winseat-panel` lists the apps of every running winseatd, not only the first that answers;
+  each row's owner switch goes to that row's daemon. `--port` / `--token-file` still mean one.
+- winseatd removes its own default token file on a clean exit, and at start removes other
+  `token-<port>.txt` files older than 10 minutes whose port refuses connections.
+
 ## 0.2.0 (2026-12-03)
 
 Old DirectInput games, a status view, a panel and a beacon.

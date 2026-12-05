@@ -122,7 +122,8 @@ winseatd ready http://127.0.0.1:51234 pid=4242 bits=32 token_file=C:\Users\me\Ap
 The one stdout line says where it listens; logs go to stderr. A token is **required by
 default**: without `--token T` / `--token-file PATH`, winseatd generates one and writes it to
 `%LOCALAPPDATA%\Winseat\token-<port>.txt` (named in the ready line; `token_file=` is the last
-field and may contain spaces). `--no-token` restores the old open behaviour (with a warning).
+field and may contain spaces; removed again on a clean exit, and token files of daemons that are
+gone are cleared at the next start). `--no-token` restores the old open behaviour (with a warning).
 `--ready-file PATH` also writes `{"port","pid","bits","token_file"}` as JSON. With a fixed port
 and token:
 
@@ -223,8 +224,9 @@ winseat-panel`). It opens compact (one line per window); the arrow in the title 
 to the full view, `--full` starts there. `pin` keeps it above other windows; `–` collapses it to
 the mouse icon, a click on the icon opens it again. Click `agent | auto | you` on a row to hand
 that app over. It finds winseatd the
-same way (`--port`, `--token-file`, `--token` only together with `--port`) and shows "winseatd not
-running" while there is none. Made to stay on screen for hours: dim colours on black, the content
+same way (`--port`, `--token-file`, `--token` only together with `--port`), but without those
+flags it asks every running winseatd and lists the apps of all of them (their ports in the
+full view's footer); it shows "winseatd not running" while there is none. Made to stay on screen for hours: dim colours on black, the content
 shifts by 1-2 px every 3 minutes and dims to 70 % after a quiet minute (back at once on a change
 or when the pointer is over it). Drag its title strip to move it; the position is remembered in
 `panel.json` next to the token files. `--top` starts it pinned.

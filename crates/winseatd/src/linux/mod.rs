@@ -166,6 +166,7 @@ pub fn spawn_signal_thread(set: libc::sigset_t, core: Arc<Core>) -> Result<()> {
         let sig = wait_for_signal(&set);
         eprintln!("winseatd: signal {sig}; stopping all seats");
         core.shutdown();
+        crate::startup::remove_own_token();
         std::process::exit(128 + sig);
     })?;
     Ok(())

@@ -1,0 +1,31 @@
+# Troubleshooting
+
+## The panel or `winseatd status` does not show an app
+
+`winseat-panel` and `winseatd status` look for **one** running winseatd and show the apps attached
+to it. They try, in order: the `--port` / `--token-file` you give them; port 47800 with its token
+file; the other `token-<port>.txt` files in the token folder (`%LOCALAPPDATA%\Winseat`,
+`~/.local/state/winseat` on Linux and macOS), newest first. The first winseatd that answers wins.
+
+Quick checks (PowerShell):
+
+```powershell
+winseatd status                      # what the panel would show
+Get-CimInstance Win32_Process -Filter "Name='winseatd.exe'" | Select ProcessId,CommandLine
+Get-ChildItem $env:LOCALAPPDATA\Winseat\token-*.txt | Sort LastWriteTime -Desc | Select -First 5
+```
+
+| What you see | Cause | Fix |
+|---|---|---|
+| "winseatd not running", but a `winseatd.exe ... mcp` is running | An AI tool (Claude Code, OpenCode, ...) started winseatd as its **MCP server**. That door talks over the tool's stdin/stdout and has no HTTP port, so nothing else can ask it. | The panel cannot show these apps yet. To watch an agent's apps, have it use a `winseatd serve` instead (HTTP API). |
+| "winseatd not running", and the running winseatd has `--token-file <path>` outside the token folder | The panel only reads token files in the token folder. A random port (`--port 0`) plus a token elsewhere cannot be found. | Start winseatd without `--token-file` (the token goes to the token folder; read its path from `token_file` in `--ready-file` or the ready line), or start the panel with `--port N --token-file <path>`. |
+| Apps of another program, not the ones you expected | Several winseatd run at once; the panel shows the first that answers (47800 first, then the newest token file). | Start the panel with `--port N` (and `--token-file` if that token is not in the token folder). |
+| A row with no title, owner `?`, or `"error": "...the app exited..."` in `status --json` | The app was closed or restarted; winseatd still lists its old `app_id`. | Attach again (`attach` / `launch`); `detach` the old `app_id`. |
+| It takes a moment to find winseatd | Old `token-<port>.txt` files: winseatd does not delete its token file when it stops, so they pile up. Each dead port is tried once and refuses at once, so this is slow only with very many files. | Safe to delete `token-*.txt` while no winseatd runs. |
+| `status` → `unknown tool`, or the panel shows no counters | winseatd is older than 0.2.0 (`status` arrived in 0.2.0). | `winseatd --version`; update winseatd and the hook together (same folder). |
+
+### For programs that start their own winseatd
+
+To make your winseatd visible in the panel without extra flags: `winseatd serve --port 0
+--ready-file <your file>`, no `--token-file`. Read `port` and `token_file` from the ready file.
+The person can then run `winseat-panel` and see your apps, take one over (`you`) and give it back.

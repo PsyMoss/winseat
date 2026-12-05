@@ -217,6 +217,29 @@ impl State {
         self.push_mouse_event(DIMOFS_BUTTON0 + b.index() as u32, if down { 0x80 } else { 0 });
     }
 
+    /// Keys and buttons held down in the virtual state, to release them. Keys by DIK where they
+    /// have one, else by VK; the generic Shift/Ctrl/Alt VKs (set along with their left/right
+    /// key) and the mouse-button VKs are not listed as keys.
+    pub fn held(&self) -> (Vec<Key>, Vec<Button>) {
+        let mut keys: Vec<Key> =
+            (1..=255u8).filter(|d| self.dik[*d as usize] & 0x80 != 0).map(Key::from_dik).collect();
+        for vk in 1..=255u8 {
+            if self.vk[vk as usize] & 0x80 == 0 || matches!(vk, 0x01..=0x06 | 0x10..=0x12) {
+                continue;
+            }
+            let k = Key::from_vk(vk);
+            if k.dik != 0 && self.dik[k.dik as usize] & 0x80 != 0 {
+                continue; // released with its DIK above
+            }
+            keys.push(Key { vk, dik: 0 });
+        }
+        let buttons = [Button::Left, Button::Right, Button::Middle]
+            .into_iter()
+            .filter(|b| self.buttons & b.bit() != 0)
+            .collect();
+        (keys, buttons)
+    }
+
     /// MK_* flags for mouse messages.
     pub fn mk_flags(&self) -> usize {
         let mut mk = 0;
@@ -500,6 +523,8 @@ impl State {
             buttons: self.buttons,
             focus_lock: self.is_bot(),
             hwnd: self.hwnd as u64,
+            // Filled in by the `state` command (the pipe knows it).
+            clients: 0,
         }
     }
 }
@@ -573,4 +598,36 @@ pub fn update<R>(f: impl FnOnce(&mut State) -> R) -> R {
         crate::cursor::on_enter_bot();
     }
     r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn held_keys_and_buttons() {
+        let key = |n: &str| Key::by_name(n).unwrap();
+        let mut s = State::new();
+        assert_eq!(s.held(), (vec![], vec![]));
+        s.set_key(key("a"), true);
+        s.set_key(key("rshift"), true);
+        s.set_key(Key { vk: 0xE9, dik: 0 }, true); // a key known by VK only
+        s.set_button(Button::Right, true);
+        let (keys, buttons) = s.held();
+        assert_eq!(buttons, vec![Button::Right]);
+        // DIK keys once each; the generic Shift VK and the button VK are not keys.
+        assert_eq!(keys.len(), 3, "{keys:?}");
+        assert!(keys.iter().any(|k| k.dik == key("a").dik));
+        assert!(keys.iter().any(|k| k.dik == key("rshift").dik));
+        assert!(keys.contains(&Key { vk: 0xE9, dik: 0 }));
+        // Releasing what `held` lists leaves nothing down.
+        for k in keys {
+            s.set_key(k, false);
+        }
+        for b in buttons {
+            s.set_button(b, false);
+        }
+        assert_eq!(s.held(), (vec![], vec![]));
+        assert!(!s.key_down(0x10) && !s.key_down(0xA1) && !s.key_down(0x41));
+    }
 }

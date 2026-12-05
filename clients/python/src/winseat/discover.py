@@ -14,7 +14,7 @@ import sys
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
-from .errors import WinseatError
+from .errors import Unauthorized, WinseatError
 from .http import Client, read_token_file
 
 __all__ = [
@@ -123,8 +123,9 @@ def discover(
 
     ``token`` needs ``port``; ``token_file`` goes to one port only; otherwise each port's own token file
     in ``folder`` (default :func:`token_dir`) is used. ``probe`` replaces the ``status`` call
-    (tests). Raises ``WinseatError("not_running")`` when none answers; with an explicit
-    ``port`` / ``token_file`` the error of that one port is raised instead.
+    (tests). Raises ``WinseatError("not_running")`` when none answers, or
+    :class:`~winseat.errors.Unauthorized` when one refused its token (a stale token file);
+    with an explicit ``port`` / ``token_file`` the error of that one port is raised instead.
     """
     folder = folder if folder is not None else token_dir()
     ask = probe or (lambda c: c.call("status"))
@@ -133,6 +134,7 @@ def discover(
         raise ValueError("token needs port (without them each port gets only its own token file)")
     explicit = port is not None or token_file is not None
     last: Optional[WinseatError] = None
+    rejected: Optional[int] = None
     for p in ports_to_try(port, token_file, token_files(folder)):
         t = token
         if t is None and token_file is not None:
@@ -144,8 +146,22 @@ def discover(
             status = ask(c)
         except WinseatError as e:
             last = e
+            if rejected is None and _refused_token(e):
+                rejected = p
             continue
         return Discovered(port=p, token=t, client=c, status=status)
     if explicit and last is not None:
         raise last
+    if rejected is not None:
+        # Something runs there, but the token file is not its token.
+        raise Unauthorized("unauthorized", rejected_token(rejected), 401)
     raise WinseatError("not_running", NOT_RUNNING)
+
+
+def rejected_token(port: int) -> str:
+    """Message for a daemon that answered but refused the token."""
+    return "winseatd on 127.0.0.1:%d rejected the token (stale token file?)" % port
+
+
+def _refused_token(e: WinseatError) -> bool:
+    return isinstance(e, Unauthorized) or e.status == 401

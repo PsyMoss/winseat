@@ -213,7 +213,8 @@ No flags needed to find winseatd: `--port` / `--token-file` (or `--token`, `--no
 given; else port 47800 with its token file; else the other `token-<port>.txt` files in the token
 folder (`%LOCALAPPDATA%\Winseat`, `~/.local/state/winseat` on Linux and macOS), newest first.
 The first that answers wins; otherwise "no running winseatd found; start it with
-`winseatd serve`".
+`winseatd serve`". When an app is missing from the table or the panel, see
+[TROUBLESHOOTING.md](TROUBLESHOOTING.md).
 
 ### Panel
 

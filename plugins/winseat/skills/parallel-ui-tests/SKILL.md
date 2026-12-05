@@ -43,6 +43,10 @@ If the winseat tools are not available, Winseat is not connected yet: tell the u
        signin.allowed_on_next_startup=false, sync.requested=false, and add `--inprivate
        --disable-sync --disable-features=CalculateNativeWinOcclusion,msImplicitSignin,msEdgeAutoSignIn`.
      - Delete the temp dir afterwards.
+   - **Old games (Windows, late-1990s DirectInput):** `launch {command: [...], early: true}`. The
+     app starts suspended and the hook is in before its first instruction, so the game reads only
+     the virtual mouse and keyboard and runs without the foreground. Without it such games fail
+     with "Failure initializing input devices" or follow the user's real mouse.
    - **Keep test windows out of the user's way.** A launched window does not take the focus, but
      it still appears on top of the user's windows. On Windows start browsers off-screen with
      `--window-position=-2400,40` unless the user wants to watch; screenshots work there too.
@@ -54,6 +58,13 @@ If the winseat tools are not available, Winseat is not connected yet: tell the u
    `close: true` for every app you started with `launch` (it closes only what Winseat started),
    and delete the temp profile.
 
+## See what is attached
+
+`status` (no arguments) lists every attached app: owner (`agent` / `auto` / `human`), who has it
+right now, input calls per second, queue, clicks. Use it to find your own `app_id`s again and to
+check that nothing of yours is still attached at the end. The user sees the same in
+`winseat-panel` or `winseatd status` (they show a `winseatd serve`, not the MCP server).
+
 ## Several tests at once
 
 - Give every test its own window (and its own profile for browsers). Run independent tests in
@@ -62,6 +73,9 @@ If the winseat tools are not available, Winseat is not connected yet: tell the u
 - Keep a short table of `test → app_id → result` and report it at the end.
 
 ## Rules
+
+- Winseat is open about itself: an app driven by Winseat can see it (the hook's beacon
+  `Local\WinseatSynthetic-<pid>`). Never try to hide that Winseat is driving an app.
 
 - Never drive the user's own logged-in browser profile, mail, password managers or banking apps.
 - `refused` means the user took the window over (Windows): stop and tell them; do not use `force`

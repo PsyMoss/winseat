@@ -10,6 +10,21 @@ may still change between minor versions.
 - winseatd removes its own default token file on a clean exit, and at start removes other
   `token-<port>.txt` files older than 10 minutes whose port refuses connections.
 
+### Fixed
+
+- The hook no longer stays in bot mode when winseatd dies (killed, crashed, or
+  `Daemon.stop()`): when its last pipe client disconnects without `detach`, it releases the keys
+  and buttons it holds and switches to `mode human` (it stays loaded).
+- Two winseatd on one app no longer take it from each other: a `detach` from one hook client
+  waits while others are connected, winseatd's own detach/exit leaves the mode alone while
+  another client uses the hook, and `attach` warns (`warning` in the reply, and the log) when the
+  hook already has another client. The hook's `state` reply reports `clients=<n>`.
+- `winseat-panel`, `winseatd status` and `winseat.discover()` say "winseatd on 127.0.0.1:<port>
+  rejected the token (stale token file?)" instead of "not running" when a daemon answered with
+  HTTP 401 and none accepted the token.
+- winseatd finds the other-bitness `winseat.exe` in a plain `cargo build` layout
+  (`target\release` → `target\<other triple>\release`).
+
 ## 0.2.0 (2026-12-03)
 
 Old DirectInput games, a status view, a panel and a beacon.

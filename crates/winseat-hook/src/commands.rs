@@ -9,7 +9,7 @@ use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
 use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetClientRect, PostMessageW};
 
-use crate::{hooks, rawinput, state, window};
+use crate::{hooks, pipe, rawinput, state, window};
 
 const WM_ACTIVATE: u32 = 0x0006;
 const WM_ACTIVATEAPP: u32 = 0x001C;
@@ -64,9 +64,13 @@ fn execute(cmd: Command) -> Reply {
             state::update(|s| s.set_mode(m));
             Reply::ok()
         }
-        Command::State => Reply::ok_with(state::lock().snapshot().to_string()),
+        Command::State => {
+            let mut st = state::lock().snapshot();
+            st.clients = u32::try_from(pipe::clients()).unwrap_or(u32::MAX);
+            Reply::ok_with(st.to_string())
+        }
         Command::Wake => with_window(wake),
-        Command::Detach => detach(),
+        Command::Detach => detach(pipe::clients()),
         Command::Attach => attach(),
         Command::Set { name, value } => set_option(&name, &value),
         Command::FocusTo(h) => {
@@ -456,7 +460,49 @@ pub fn wake(hwnd: usize) {
     }
 }
 
-fn detach() -> Reply {
+/// `detach` while `clients` pipe clients are connected (the sender included): how many others
+/// still use the hook, when the detach must wait for them (None = detach now). Each MCP session
+/// runs its own winseatd, so one leaving must not take the app from another.
+fn detach_deferred(clients: usize) -> Option<usize> {
+    let others = clients.saturating_sub(1);
+    (others > 0).then_some(others)
+}
+
+/// Releases every key and button the virtual state holds, the way `key_up` / `up` would (call
+/// it while still in bot mode, so the app sees the ups). Returns (keys, buttons) released.
+pub fn release_all() -> (usize, usize) {
+    let (keys, buttons, hwnd) = {
+        let s = state::lock();
+        let (k, b) = s.held();
+        (k, b, if s.detached { 0 } else { s.hwnd })
+    };
+    let n = (keys.len(), buttons.len());
+    if hwnd == 0 {
+        // No window to tell: just forget them.
+        state::update(|s| {
+            for k in &keys {
+                s.set_key(*k, false);
+            }
+            for b in &buttons {
+                s.set_button(*b, false);
+            }
+        });
+        return n;
+    }
+    for k in keys {
+        key(hwnd, k, false);
+    }
+    for b in buttons {
+        button(hwnd, b, false);
+    }
+    n
+}
+
+fn detach(clients: usize) -> Reply {
+    if let Some(others) = detach_deferred(clients) {
+        log::info!("detach deferred: {others} other client(s) still connected");
+        return Reply::ok();
+    }
     state::update(|s| {
         s.set_mode(Mode::Human);
         s.detached = true;
@@ -514,5 +560,15 @@ mod tests {
         assert_eq!(log_text("mode bot", true, &ok, &count), "mode bot -> ok");
         assert_eq!(log_text("state", true, &Reply::ok_with("mode=bot"), &count), "state -> ok mode=bot");
         assert_eq!(count.load(Ordering::Relaxed), 6);
+    }
+
+    #[test]
+    fn detach_waits_for_other_clients() {
+        // Only the sender (or a count of 0 if it is somehow not counted): detach now.
+        assert_eq!(detach_deferred(0), None);
+        assert_eq!(detach_deferred(1), None);
+        // Another winseatd still uses the hook: deferred.
+        assert_eq!(detach_deferred(2), Some(1));
+        assert_eq!(detach_deferred(4), Some(3));
     }
 }

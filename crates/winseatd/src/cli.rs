@@ -24,6 +24,8 @@ const REPLY_TIMEOUT: Duration = Duration::from_secs(10);
 /// Characters of the title shown in the table.
 const TITLE_MAX: usize = 40;
 const NOT_RUNNING: &str = "no running winseatd found; start it with `winseatd serve`";
+/// Start of the error [`post`] returns when the daemon refuses the token (HTTP 401).
+const UNAUTHORIZED: &str = "unauthorized: ";
 
 /// A running winseatd.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,7 +75,8 @@ pub fn parse_reply(raw: &[u8]) -> Result<(u16, Value)> {
     Ok((status, body))
 }
 
-/// Call `tool` on the daemon; `{ok:false}` replies become errors `code: message`.
+/// Call `tool` on the daemon; `{ok:false}` replies become errors `code: message` (HTTP 401
+/// always as `unauthorized: ...`).
 pub fn post(d: &Daemon, tool: &str, args: &Value) -> Result<Value> {
     let addr = SocketAddr::from(([127, 0, 0, 1], d.port));
     let mut s = TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT)?;
@@ -86,7 +89,11 @@ pub fn post(d: &Daemon, tool: &str, args: &Value) -> Result<Value> {
     if body["ok"] == true {
         return Ok(body);
     }
-    let code = body["code"].as_str().map(str::to_string).unwrap_or_else(|| format!("HTTP {status}"));
+    let code = match body["code"].as_str() {
+        _ if status == 401 => "unauthorized".to_string(),
+        Some(c) => c.to_string(),
+        None => format!("HTTP {status}"),
+    };
     bail!("{}: {}", clean(&code), clean(body["error"].as_str().unwrap_or("request failed")))
 }
 
@@ -163,17 +170,29 @@ pub fn find(g: &Given) -> Result<(Daemon, Value)> {
     }
     let explicit = g.port.is_some() || g.token_file.is_some();
     let mut last_err = None;
+    let mut rejected = None;
     for port in ports_to_try(g.port, g.token_file, &files) {
         let d = Daemon { port, token: token_for(g, port, dir.as_deref())? };
         match post(&d, "status", &json!({})) {
             Ok(v) => return Ok((d, v)),
-            Err(e) => last_err = Some(e.context(format!("winseatd on 127.0.0.1:{port}"))),
+            Err(e) => {
+                if e.to_string().starts_with(UNAUTHORIZED) {
+                    rejected = rejected.or(Some(port));
+                }
+                last_err = Some(e.context(format!("winseatd on 127.0.0.1:{port}")));
+            }
         }
     }
-    match last_err {
-        // Asked for one port: say what went wrong there.
-        Some(e) if explicit => Err(e),
-        _ => Err(anyhow!(NOT_RUNNING)),
+    Err(none_answered(explicit, last_err, rejected))
+}
+
+/// The error when no candidate answered `status`: with an explicit port, what went wrong there;
+/// else, when a daemon refused the token (`rejected` = its port), that; else "not running".
+fn none_answered(explicit: bool, last_err: Option<anyhow::Error>, rejected: Option<u16>) -> anyhow::Error {
+    match (last_err, rejected) {
+        (Some(e), _) if explicit => e,
+        (_, Some(port)) => anyhow!("winseatd on 127.0.0.1:{port} rejected the token (stale token file?)"),
+        _ => anyhow!(NOT_RUNNING),
     }
 }
 
@@ -628,5 +647,28 @@ mod tests {
         assert_eq!(v["daemon"]["port"], port);
         assert!(format_table(&v).contains("(no apps attached)"));
         server.join().unwrap();
+    }
+
+    #[test]
+    fn a_refused_token_is_not_reported_as_not_running() {
+        // The real door refuses a wrong token with 401; the error starts with UNAUTHORIZED.
+        let l = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = l.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let core = std::sync::Arc::new(crate::registry::Core::new(None));
+            core.set_port(port);
+            let (s, _) = l.accept().unwrap();
+            crate::http::handle(&core, Some("tok"), port, s);
+        });
+        let e = post(&Daemon { port, token: Some("stale".into()) }, "status", &json!({})).unwrap_err();
+        assert!(e.to_string().starts_with(UNAUTHORIZED), "{e}");
+        server.join().unwrap();
+        // No candidate answered.
+        let e = none_answered(false, Some(anyhow!("x")), Some(51000)).to_string();
+        assert_eq!(e, "winseatd on 127.0.0.1:51000 rejected the token (stale token file?)");
+        assert_eq!(none_answered(false, Some(anyhow!("refused")), None).to_string(), NOT_RUNNING);
+        assert_eq!(none_answered(false, None, None).to_string(), NOT_RUNNING);
+        // An explicit port: what went wrong there.
+        assert_eq!(none_answered(true, Some(anyhow!("unauthorized: bad")), Some(1)).to_string(), "unauthorized: bad");
     }
 }

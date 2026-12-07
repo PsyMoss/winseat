@@ -24,7 +24,10 @@ profile must keep unwinding: every hook runs inside `catch_unwind`.
 
 Pipe `\\.\pipe\winseat-<pid>` (also the pre-rename `vinput-<pid>`), created by the DLL. Every
 command gets one reply line: `ok`, `ok <data>` or `err <reason>`. Several clients may connect at
-once; commands from all clients run one at a time, so a hold is never interleaved.
+once; commands from all clients run one at a time, so a hold is never interleaved. When the last
+client disconnects without `detach` (its winseatd was killed or crashed), the hook releases the
+keys and buttons it still holds and switches to `mode human`; it stays loaded. So a one-shot
+client (`winseat send`) leaves the app in human mode unless another client stays connected.
 
 ```
 mode bot|human|auto          # see Modes
@@ -38,8 +41,11 @@ char U+<hex>                 # one Unicode character as WM_CHAR (surrogate pairs
 wheel <delta> [h]            # wheel at the virtual cursor, ±120 per notch, h = horizontal
 wake                         # post WM_ACTIVATEAPP/WM_ACTIVATE so a paused app resumes
 state                        # ok mode=<m> x=<x> y=<y> buttons=<bits> focus_lock=<0|1> hwnd=<hex>
+                             #   clients=<n> (pipe clients connected, the asking one included;
+                             #   missing on older hooks)
 set <name> 0|1               # options: post_messages, post_char, raw_input
-detach | attach              # restore / re-enable all hooks and the window proc
+detach | attach              # restore / re-enable all hooks and the window proc; a detach while
+                             # other clients are connected is deferred (ok, nothing changes)
 focus_to <hex hwnd>          # if this process owns the real foreground, activate hwnd (another
                              # process's window) with the original SetForegroundWindow: ok gave=1|0
 map <game_w> <game_h> [gain] # game's logical size (e.g. 640 480) and mouse speed in % (default 100)

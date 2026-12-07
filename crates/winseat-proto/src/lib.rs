@@ -731,7 +731,7 @@ impl fmt::Display for Reply {
 }
 
 /// Data of the `state` reply:
-/// `mode=<m> x=<x> y=<y> buttons=<bits> focus_lock=<0|1> hwnd=<hex>`.
+/// `mode=<m> x=<x> y=<y> buttons=<bits> focus_lock=<0|1> hwnd=<hex> clients=<n>`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StateInfo {
     pub mode: Mode,
@@ -741,6 +741,9 @@ pub struct StateInfo {
     /// 1 while the game is being fed virtual input and faked focus (effective bot).
     pub focus_lock: bool,
     pub hwnd: u64,
+    /// Pipe clients connected to the hook, the asking one included. 0 = not reported (an older
+    /// hook; also left out of the text then).
+    pub clients: u32,
 }
 
 impl fmt::Display for StateInfo {
@@ -754,7 +757,11 @@ impl fmt::Display for StateInfo {
             self.buttons,
             self.focus_lock as u8,
             self.hwnd
-        )
+        )?;
+        if self.clients > 0 {
+            write!(f, " clients={}", self.clients)?;
+        }
+        Ok(())
     }
 }
 
@@ -768,6 +775,7 @@ impl StateInfo {
             buttons: 0,
             focus_lock: false,
             hwnd: 0,
+            clients: 0,
         };
         for kv in data.split_whitespace() {
             let Some((k, v)) = kv.split_once('=') else {
@@ -781,6 +789,7 @@ impl StateInfo {
                 "buttons" => st.buttons = v.parse().map_err(|_| bad())?,
                 "focus_lock" => st.focus_lock = v == "1",
                 "hwnd" => st.hwnd = parse_number(v).ok_or_else(bad)?,
+                "clients" => st.clients = v.parse().map_err(|_| bad())?,
                 _ => {}
             }
         }
@@ -1012,10 +1021,18 @@ mod tests {
             buttons: 5,
             focus_lock: true,
             hwnd: 0x1a2b,
+            clients: 0,
         };
         let text = s.to_string();
         assert_eq!(text, "mode=auto x=12 y=-3 buttons=5 focus_lock=1 hwnd=0x1a2b");
         assert_eq!(StateInfo::parse(&text).unwrap(), s);
+        // The client count (newer hooks); older text without it parses as 0.
+        let two = StateInfo { clients: 2, ..s };
+        let text = two.to_string();
+        assert_eq!(text, "mode=auto x=12 y=-3 buttons=5 focus_lock=1 hwnd=0x1a2b clients=2");
+        assert_eq!(StateInfo::parse(&text).unwrap(), two);
+        assert!(StateInfo::parse("mode=bot clients=x").is_err());
+        assert_eq!(StateInfo::parse("mode=bot future=1").unwrap().clients, 0);
     }
 
     #[test]

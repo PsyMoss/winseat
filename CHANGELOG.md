@@ -9,6 +9,10 @@ may still change between minor versions.
   each row's owner switch goes to that row's daemon. `--port` / `--token-file` still mean one.
 - winseatd removes its own default token file on a clean exit, and at start removes other
   `token-<port>.txt` files older than 10 minutes whose port refuses connections.
+- `winseat-panel` (Windows): a system-tray icon. Click shows or hides the panel, the menu has Quit,
+  and `x` hides the panel to the tray.
+- `winseat-panel` runs once: starting it again shows the panel that is already running (from
+  the tray, too) instead of opening a second window and tray icon.
 
 ### Fixed
 

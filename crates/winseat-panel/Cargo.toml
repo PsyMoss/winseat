@@ -17,6 +17,12 @@ path = "src/main.rs"
 slint = "1"
 serde_json = "1"
 
+# The tray icon (Windows only; its icon is the one embedded in the .exe).
+[target.'cfg(windows)'.dependencies]
+tray-icon = { version = "0.19", default-features = false }
+# One panel per session (src/single.rs): a named mutex and a "show yourself" event.
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Threading"] }
+
 [build-dependencies]
 slint-build = "1"
 

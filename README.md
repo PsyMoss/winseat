@@ -42,7 +42,10 @@ Details per OS: [BUILDING.md](BUILDING.md).
 [Releases](https://github.com/PsyMoss/winseat/releases) and follow
 [QUICKSTART.md](packaging/QUICKSTART.md). These builds are **not code-signed**: Windows may show
 SmartScreen ("More info → Run anyway") and macOS Gatekeeper (`xattr -dr com.apple.quarantine
-Winseat.app`). Signed builds will be added if enough users want them.
+Winseat.app`). Some antivirus programs may also flag the hook, because it works by loading a DLL
+into another app, which is exactly what Winseat is for. To check a download, compare its SHA256 with
+`SHA256SUMS` in the release (`Get-FileHash <file>` in PowerShell); the builds come from this
+repository's public release workflow. Signed builds will be added if enough users want them.
 
 ## How it works
 
@@ -122,7 +125,8 @@ winseatd ready http://127.0.0.1:51234 pid=4242 bits=32 token_file=C:\Users\me\Ap
 The one stdout line says where it listens; logs go to stderr. A token is **required by
 default**: without `--token T` / `--token-file PATH`, winseatd generates one and writes it to
 `%LOCALAPPDATA%\Winseat\token-<port>.txt` (named in the ready line; `token_file=` is the last
-field and may contain spaces). `--no-token` restores the old open behaviour (with a warning).
+field and may contain spaces; removed again on a clean exit, and token files of daemons that are
+gone are cleared at the next start). `--no-token` restores the old open behaviour (with a warning).
 `--ready-file PATH` also writes `{"port","pid","bits","token_file"}` as JSON. With a fixed port
 and token:
 
@@ -210,7 +214,8 @@ No flags needed to find winseatd: `--port` / `--token-file` (or `--token`, `--no
 given; else port 47800 with its token file; else the other `token-<port>.txt` files in the token
 folder (`%LOCALAPPDATA%\Winseat`, `~/.local/state/winseat` on Linux and macOS), newest first.
 The first that answers wins; otherwise "no running winseatd found; start it with
-`winseatd serve`".
+`winseatd serve`". When an app is missing from the table or the panel, see
+[TROUBLESHOOTING.md](TROUBLESHOOTING.md).
 
 ### Panel
 
@@ -223,8 +228,9 @@ winseat-panel`). It opens compact (one line per window); the arrow in the title 
 to the full view, `--full` starts there. `pin` keeps it above other windows; `–` collapses it to
 the mouse icon, a click on the icon opens it again. Click `agent | auto | you` on a row to hand
 that app over. It finds winseatd the
-same way (`--port`, `--token-file`, `--token` only together with `--port`) and shows "winseatd not
-running" while there is none. Made to stay on screen for hours: dim colours on black, the content
+same way (`--port`, `--token-file`, `--token` only together with `--port`), but without those
+flags it asks every running winseatd and lists the apps of all of them (their ports in the
+full view's footer); it shows "winseatd not running" while there is none. Made to stay on screen for hours: dim colours on black, the content
 shifts by 1-2 px every 3 minutes and dims to 70 % after a quiet minute (back at once on a change
 or when the pointer is over it). Drag its title strip to move it; the position is remembered in
 `panel.json` next to the token files. `--top` starts it pinned. On Windows it also puts an icon in
@@ -349,3 +355,5 @@ Free for developers and enthusiasts; companies that ship it in a closed product 
   see [COMMERCIAL.md](COMMERCIAL.md).
 
 Details: [LICENSING.md](LICENSING.md). Contributions need a one-time CLA ([CLA.md](CLA.md)).
+
+If Winseat helped you, you can support the next project on [Ko-fi](https://ko-fi.com/alexyp). Thank you!

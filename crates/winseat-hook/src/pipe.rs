@@ -11,9 +11,10 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::windows::io::{FromRawHandle, RawHandle};
 use std::ptr::null_mut;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use winseat_proto::Reply;
+use winseat_proto::{Mode, Reply};
 use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, GENERIC_ALL, HANDLE};
 use windows_sys::Win32::Security::{
     ACL, ACL_REVISION, AddAccessAllowedAce, CreateWellKnownSid, GetLengthSid, GetTokenInformation, InitializeAcl,
@@ -26,8 +27,8 @@ use windows_sys::Win32::System::Pipes::{
 };
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
-use crate::commands;
 use crate::hooks::guard;
+use crate::{commands, state};
 
 const PIPE_ACCESS_DUPLEX: u32 = 0x0000_0003;
 /// PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT, local clients only.
@@ -108,6 +109,35 @@ impl PipeSecurity {
 /// Serializes command execution across all connected clients.
 static EXEC: Mutex<()> = Mutex::new(());
 
+/// Clients connected right now, on both pipe names.
+static CLIENTS: AtomicUsize = AtomicUsize::new(0);
+
+/// How many pipe clients are connected (the one asking included).
+pub fn clients() -> usize {
+    CLIENTS.load(Ordering::Acquire)
+}
+
+/// A client left and `remaining` are still connected: the mode to switch to. The last one gone
+/// (killed, crashed, or simply closed without `detach`) hands the app back to the person, so it
+/// never stays in bot mode with nobody driving it.
+fn on_client_gone(remaining: usize, mode: Mode) -> Option<Mode> {
+    (remaining == 0 && mode != Mode::Human).then_some(Mode::Human)
+}
+
+/// After a client thread ends: if nobody is left, release what the bot holds and switch to
+/// human mode. The hook stays loaded and the window subclassed (only the mode changes).
+fn client_gone() {
+    let _exec = EXEC.lock().unwrap_or_else(|e| e.into_inner());
+    // Counted again under the lock: a new client may have connected meanwhile.
+    let Some(mode) = on_client_gone(clients(), state::lock().mode) else { return };
+    // Ups first, while still in bot mode, so the app sees them.
+    let (keys, buttons) = commands::release_all();
+    state::update(|s| s.set_mode(mode));
+    log::info!(
+        "pipe: last client gone without detach; back to human mode (released {keys} key(s), {buttons} button(s))"
+    );
+}
+
 /// Serves the current pipe name and the pre-rename `vinput-<pid>` one (for old clients).
 pub fn spawn() {
     let pid = std::process::id();
@@ -166,13 +196,18 @@ fn server_loop(name: &str) {
         // Who is driving us: the client's pid and program, for the record.
         let client = client_identity(h as usize);
         log::info!("pipe: client {id} connected: {client}");
+        CLIENTS.fetch_add(1, Ordering::AcqRel);
         let r = std::thread::Builder::new()
             .name(format!("winseat-client-{id}"))
             .spawn(move || {
                 guard(|| (), || serve(&file));
-                log::info!("pipe: client {id} disconnected");
+                drop(file);
+                let remaining = CLIENTS.fetch_sub(1, Ordering::AcqRel).saturating_sub(1);
+                log::info!("pipe: client {id} disconnected ({remaining} still connected)");
+                guard(|| (), client_gone);
             });
         if let Err(e) = r {
+            CLIENTS.fetch_sub(1, Ordering::AcqRel);
             log::error!("pipe: cannot start client thread: {e}");
         }
     }
@@ -223,4 +258,20 @@ fn client_identity(h: usize) -> String {
         }
     };
     format!("pid={pid} exe={}", exe.as_deref().unwrap_or("?"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn last_client_gone_hands_back() {
+        // Nobody left: human, unless it already is.
+        assert_eq!(on_client_gone(0, Mode::Bot), Some(Mode::Human));
+        assert_eq!(on_client_gone(0, Mode::Auto), Some(Mode::Human));
+        assert_eq!(on_client_gone(0, Mode::Human), None);
+        // Another client still drives the app: nothing changes.
+        assert_eq!(on_client_gone(1, Mode::Bot), None);
+        assert_eq!(on_client_gone(3, Mode::Auto), None);
+    }
 }

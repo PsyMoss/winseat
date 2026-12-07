@@ -6,8 +6,10 @@
 //! (sharing needs `SO_REUSEPORT` on both sockets, which we never set).
 
 use std::io;
-use std::net::TcpListener;
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
@@ -103,6 +105,63 @@ pub fn default_token_file(port: u16) -> Result<PathBuf> {
         None => bail!("LOCALAPPDATA is not set; pass --token, --token-file or --no-token"),
         #[cfg(not(windows))]
         None => bail!("neither XDG_STATE_HOME nor HOME is set; pass --token, --token-file or --no-token"),
+    }
+}
+
+/// A token file younger than this is never removed (its daemon may still be starting).
+pub const STALE_AFTER: Duration = Duration::from_secs(600);
+/// Windows retries a refused loopback connect for about 2 s before it reports the refusal.
+const STALE_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// Names of the token files to remove: `token-<port>.txt` (exact form), not `own_port`, older
+/// than [`STALE_AFTER`], and `refused(port)` (nothing listens there).
+pub fn stale_tokens(files: &[(String, Duration)], own_port: u16, refused: impl Fn(u16) -> bool) -> Vec<String> {
+    files
+        .iter()
+        .filter(|(name, age)| {
+            let Some(port) = crate::cli::port_of_token_file(name) else { return false };
+            *name == format!("token-{port}.txt") && port != own_port && *age >= STALE_AFTER && refused(port)
+        })
+        .map(|(name, _)| name.clone())
+        .collect()
+}
+
+/// True only when a connect to 127.0.0.1:`port` is refused; a timeout or any other error is false.
+pub fn port_refused(port: u16) -> bool {
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    matches!(TcpStream::connect_timeout(&addr, STALE_CONNECT_TIMEOUT), Err(e) if e.kind() == io::ErrorKind::ConnectionRefused)
+}
+
+/// Remove the token files of dead daemons from `dir` (the default token folder), see
+/// [`stale_tokens`]. Errors are ignored.
+pub fn remove_stale_tokens(dir: &Path, own_port: u16) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    let now = SystemTime::now();
+    let files: Vec<(String, Duration)> = rd
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().into_string().ok()?;
+            let m = e.metadata().ok().filter(|m| m.is_file())?;
+            // A time in the future counts as young.
+            Some((name, now.duration_since(m.modified().ok()?).unwrap_or_default()))
+        })
+        .collect();
+    for name in stale_tokens(&files, own_port, port_refused) {
+        let _ = std::fs::remove_file(dir.join(&name));
+    }
+}
+
+/// This daemon's default token file, removed on a clean exit.
+static OWN_TOKEN: OnceLock<PathBuf> = OnceLock::new();
+
+pub fn remember_own_token(path: PathBuf) {
+    let _ = OWN_TOKEN.set(path);
+}
+
+/// Remove this daemon's default token file (if it wrote one). Errors are ignored.
+pub fn remove_own_token() {
+    if let Some(p) = OWN_TOKEN.get() {
+        let _ = std::fs::remove_file(p);
     }
 }
 
@@ -282,6 +341,33 @@ mod tests {
         assert!(bind_error_message(port, &e).contains("already in use"), "{e}");
         // A plain std bind (what tiny_http::Server::http does) must fail too.
         assert!(std::net::TcpListener::bind(("127.0.0.1", port)).is_err());
+    }
+
+    #[test]
+    fn stale_token_choice() {
+        let old = STALE_AFTER + Duration::from_secs(1);
+        let f = |name: &str, age: Duration| (name.to_string(), age);
+        let files = [
+            f("token-51000.txt", old),                           // refused: removed
+            f("token-52000.txt", old),                           // listening: kept
+            f("token-53000.txt", Duration::from_secs(60)),       // young: kept
+            f("token-47800.txt", old),                           // own port: kept
+            f("token-0.txt", old),                               // bad port
+            f("token-054000.txt", old),                          // not the exact form
+            f("token-x.txt", old),
+            f("token-55000.txt.tmp-12", old),
+            f("deny.txt", old),
+            f("panel.json", old),
+        ];
+        let refused = |p: u16| p != 52000;
+        assert_eq!(stale_tokens(&files, 47800, refused), vec!["token-51000.txt".to_string()]);
+        // Exactly STALE_AFTER old counts as stale.
+        assert_eq!(stale_tokens(&[f("token-1.txt", STALE_AFTER)], 2, |_| true), vec!["token-1.txt".to_string()]);
+        // Nothing refused (timeouts, errors): nothing removed.
+        assert!(stale_tokens(&files, 47800, |_| false).is_empty());
+        // A port with a listener is never "refused".
+        let l = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        assert!(!port_refused(l.local_addr().unwrap().port()));
     }
 
     #[test]

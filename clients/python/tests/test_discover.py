@@ -86,6 +86,42 @@ class DiscoverTests(unittest.TestCase):
             disc.discover(port=51000, folder=self.dir, probe=probe)
         self.assertEqual(cm.exception.code, "connection")
 
+    def test_refused_token_is_not_not_running(self) -> None:
+        from winseat.errors import Unauthorized
+
+        self.token(51000, "stale", 1000)
+        self.token(52000, "other", 2000)
+
+        def probe(c: winseat.Client) -> Dict[str, Any]:
+            if c.base_url.endswith(":51000"):
+                raise Unauthorized("unauthorized", "missing or wrong X-Winseat-Token header", 401)
+            raise winseat.WinseatError("connection", "nothing there")
+
+        with self.assertRaises(Unauthorized) as cm:
+            disc.discover(folder=self.dir, probe=probe)
+        self.assertEqual(cm.exception.code, "unauthorized")
+        self.assertIn("127.0.0.1:51000", cm.exception.message)
+        self.assertIn("rejected the token", cm.exception.message)
+        self.assertNotIn("not running", cm.exception.message)
+
+        # An older daemon: HTTP 401 without a code still counts.
+        def probe_401(c: winseat.Client) -> Dict[str, Any]:
+            if c.base_url.endswith(":52000"):
+                raise winseat.WinseatError("unknown", "HTTP 401", 401)
+            raise winseat.WinseatError("connection", "nothing there")
+
+        with self.assertRaises(winseat.WinseatError) as cm:
+            disc.discover(folder=self.dir, probe=probe_401)
+        self.assertEqual(cm.exception.message, disc.rejected_token(52000))
+
+        # Another daemon answering still wins.
+        def probe_ok(c: winseat.Client) -> Dict[str, Any]:
+            if c.base_url.endswith(":52000"):
+                return {"ok": True}
+            return probe(c)
+
+        self.assertEqual(disc.discover(folder=self.dir, probe=probe_ok).port, 52000)
+
     def test_explicit_token_wins(self) -> None:
         self.token(47800, "from-file", 1000)
         seen: List[Any] = []

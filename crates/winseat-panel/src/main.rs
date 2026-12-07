@@ -3,14 +3,16 @@
 //!
 //!     winseat-panel [--top] [--full] [--port N] [--token-file PATH] [--token T --port N]
 //!
-//! Finds winseatd like `winseatd status` does (src/daemon.rs), asks `status` every second on a
-//! background thread and pushes the result to the UI with `slint::invoke_from_event_loop`.
-//! Clicking `agent | auto | you` on a row calls `set_owner` on another background thread.
+//! Finds winseatd like `winseatd status` does (src/daemon.rs), but asks every running one for
+//! `status` every second on a background thread, merges their apps and pushes the result to the
+//! UI with `slint::invoke_from_event_loop`. Clicking `agent | auto | you` on a row calls
+//! `set_owner` on that row's daemon on another background thread.
 
 // No console window for the release build on Windows.
 #![cfg_attr(all(windows, not(debug_assertions), not(test)), windows_subsystem = "windows")]
 
 mod daemon;
+mod single;
 mod tray;
 mod view;
 
@@ -92,7 +94,9 @@ fn main() {
             std::process::exit(2);
         }
     };
-    if let Err(e) = run(args) {
+    // One panel per session: a second start shows the running one and exits.
+    let single::Start::First(instance) = single::start() else { return };
+    if let Err(e) = run(args, instance) {
         eprintln!("winseat-panel: {e}");
         std::process::exit(1);
     }
@@ -100,13 +104,13 @@ fn main() {
 
 /// State shared by the UI thread, the poller and the set_owner threads.
 struct Shared {
-    /// The daemon that answered last.
-    daemon: Mutex<Option<Daemon>>,
+    /// `(app_id, daemon)` of every row of the last poll.
+    owners: Mutex<Vec<(String, Daemon)>>,
     /// Last data change or pointer presence (dimming).
     last_change: Mutex<Instant>,
 }
 
-fn run(args: Args) -> Result<(), slint::PlatformError> {
+fn run(args: Args, instance: single::Instance) -> Result<(), slint::PlatformError> {
     let ui = PanelWindow::new()?;
     ui.set_top(args.top);
     ui.set_compact(!args.full);
@@ -119,14 +123,14 @@ fn run(args: Args) -> Result<(), slint::PlatformError> {
         ui.window().set_position(PhysicalPosition::new(x, y));
     }
 
-    let shared = Arc::new(Shared { daemon: Mutex::new(None), last_change: Mutex::new(Instant::now()) });
+    let shared = Arc::new(Shared { owners: Mutex::new(Vec::new()), last_change: Mutex::new(Instant::now()) });
     let (wake_tx, wake_rx) = mpsc::channel::<()>();
 
     ui.on_set_owner({
         let shared = shared.clone();
         move |app_id: SharedString, label: SharedString| {
             let Some(owner) = view::owner_value(label.as_str()) else { return };
-            let Some(d) = shared.daemon.lock().unwrap().clone() else { return };
+            let Some(d) = daemon::daemon_for(&shared.owners.lock().unwrap(), app_id.as_str()) else { return };
             let app_id = app_id.to_string();
             let wake = wake_tx.clone();
             std::thread::spawn(move || {
@@ -182,12 +186,17 @@ fn run(args: Args) -> Result<(), slint::PlatformError> {
             }
         }
     });
+    // Tray clicks and show requests from a second start, polled together.
     let tray_timer = slint::Timer::default();
-    if let Some(tray) = tray {
-        tray_timer.start(slint::TimerMode::Repeated, Duration::from_millis(150), {
-            let weak = ui.as_weak();
-            move || {
-                let Some(ui) = weak.upgrade() else { return };
+    tray_timer.start(slint::TimerMode::Repeated, Duration::from_millis(150), {
+        let weak = ui.as_weak();
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            if instance.show_requested() {
+                let _ = ui.show();
+                ui.window().set_minimized(false);
+            }
+            if let Some(tray) = &tray {
                 match tray.poll() {
                     tray::Action::None => {}
                     tray::Action::Toggle => {
@@ -205,8 +214,8 @@ fn run(args: Args) -> Result<(), slint::PlatformError> {
                     }
                 }
             }
-        });
-    }
+        }
+    });
 
     ui.on_open_slint(open_slint_site);
 
@@ -246,15 +255,15 @@ fn run(args: Args) -> Result<(), slint::PlatformError> {
     slint::run_event_loop_until_quit()
 }
 
-/// Asks `status` every second (or at once after a `set_owner`), finds the daemon again when it
-/// stops answering, and pushes every change to the UI.
+/// Asks every daemon for `status` every second (or at once after a `set_owner`) and pushes
+/// every change to the UI.
 fn poll_loop(given: Given, shared: Arc<Shared>, wake: Receiver<()>, weak: slint::Weak<PanelWindow>) {
-    let mut last: Option<Option<(u16, Value)>> = None;
+    let mut last: Option<Option<(Vec<u16>, Value)>> = None;
     loop {
         let now = fetch(&given, &shared);
         if last.as_ref() != Some(&now) {
             *shared.last_change.lock().unwrap() = Instant::now();
-            let shown = now.as_ref().map(|(port, v)| view::panel_view(v, *port));
+            let shown = now.as_ref().map(|(ports, v)| view::panel_view(v, ports));
             let weak = weak.clone();
             let pushed = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = weak.upgrade() {
@@ -273,27 +282,13 @@ fn poll_loop(given: Given, shared: Arc<Shared>, wake: Receiver<()>, weak: slint:
     }
 }
 
-fn fetch(given: &Given, shared: &Shared) -> Option<(u16, Value)> {
-    let known = shared.daemon.lock().unwrap().clone();
-    if let Some(d) = known {
-        if let Ok(v) = daemon::status(&d) {
-            return Some((d.port, v));
-        }
-    }
+/// One poll of every candidate: the merged status and its ports; remembers each row's daemon.
+fn fetch(given: &Given, shared: &Shared) -> Option<(Vec<u16>, Value)> {
     let dir = daemon::data_dir();
-    let found = daemon::find(given, dir.as_deref(), daemon::status).ok();
-    let mut slot = shared.daemon.lock().unwrap();
-    match found {
-        Some((d, v)) => {
-            let port = d.port;
-            *slot = Some(d);
-            Some((port, v))
-        }
-        None => {
-            *slot = None;
-            None
-        }
-    }
+    let replies = daemon::find_all(given, dir.as_deref(), daemon::status).unwrap_or_default();
+    let merged = daemon::merge(&replies);
+    *shared.owners.lock().unwrap() = merged.as_ref().map(|m| m.owners.clone()).unwrap_or_default();
+    merged.map(|m| (m.ports, m.status))
 }
 
 fn apply(ui: &PanelWindow, shown: Option<view::PanelView>) {

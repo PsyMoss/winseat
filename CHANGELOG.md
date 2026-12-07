@@ -5,8 +5,29 @@ may still change between minor versions.
 
 ## Unreleased
 
+- `winseat-panel` lists the apps of every running winseatd, not only the first that answers;
+  each row's owner switch goes to that row's daemon. `--port` / `--token-file` still mean one.
+- winseatd removes its own default token file on a clean exit, and at start removes other
+  `token-<port>.txt` files older than 10 minutes whose port refuses connections.
 - `winseat-panel` (Windows): a system-tray icon. Click shows or hides the panel, the menu has Quit,
   and `x` hides the panel to the tray.
+- `winseat-panel` runs once: starting it again shows the panel that is already running (from
+  the tray, too) instead of opening a second window and tray icon.
+
+### Fixed
+
+- The hook no longer stays in bot mode when winseatd dies (killed, crashed, or
+  `Daemon.stop()`): when its last pipe client disconnects without `detach`, it releases the keys
+  and buttons it holds and switches to `mode human` (it stays loaded).
+- Two winseatd on one app no longer take it from each other: a `detach` from one hook client
+  waits while others are connected, winseatd's own detach/exit leaves the mode alone while
+  another client uses the hook, and `attach` warns (`warning` in the reply, and the log) when the
+  hook already has another client. The hook's `state` reply reports `clients=<n>`.
+- `winseat-panel`, `winseatd status` and `winseat.discover()` say "winseatd on 127.0.0.1:<port>
+  rejected the token (stale token file?)" instead of "not running" when a daemon answered with
+  HTTP 401 and none accepted the token.
+- winseatd finds the other-bitness `winseat.exe` in a plain `cargo build` layout
+  (`target\release` → `target\<other triple>\release`).
 
 ## 0.2.0 (2026-12-03)
 

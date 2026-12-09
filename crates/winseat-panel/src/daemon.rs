@@ -159,7 +159,7 @@ pub fn ports_to_try(port: Option<u16>, token_file: Option<&Path>, files: &[(u16,
         return vec![named.unwrap_or(DEFAULT_PORT)];
     }
     let mut rest: Vec<(u16, SystemTime)> = files.to_vec();
-    rest.sort_by(|a, b| b.1.cmp(&a.1));
+    rest.sort_by_key(|a| std::cmp::Reverse(a.1));
     let mut out = vec![DEFAULT_PORT];
     for (p, _) in rest {
         if !out.contains(&p) {
@@ -276,9 +276,17 @@ pub fn merge(replies: &[(Daemon, Value)]) -> Option<Merged> {
     Some(Merged { status, ports, owners })
 }
 
-/// The daemon of the row with `app_id` (the first such row).
-pub fn daemon_for(owners: &[(String, Daemon)], app_id: &str) -> Option<Daemon> {
-    owners.iter().find(|(id, _)| id == app_id).map(|(_, d)| d.clone())
+impl Merged {
+    /// The daemon port of every app row, in row order.
+    pub fn row_ports(&self) -> Vec<u16> {
+        self.owners.iter().map(|(_, d)| d.port).collect()
+    }
+}
+
+/// The daemon on `port` with a row for `app_id`. By port too: two daemons may both report the
+/// same `app-<pid>` (each attached to the same app).
+pub fn daemon_for(owners: &[(String, Daemon)], port: u16, app_id: &str) -> Option<Daemon> {
+    owners.iter().find(|(id, d)| d.port == port && id == app_id).map(|(_, d)| d.clone())
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -487,10 +495,17 @@ mod tests {
         let a = json!({"ok": true, "apps": [{"app_id": "app-1"}]});
         let b = json!({"ok": true, "apps": [{"app_id": "app-2"}, {"app_id": "app-1"}]});
         let m = merge(&[(d(47800, "a"), a), (d(62334, "b"), b)]).unwrap();
-        assert_eq!(daemon_for(&m.owners, "app-2"), Some(d(62334, "b")));
-        // The same app_id on two daemons: the first row's daemon.
-        assert_eq!(daemon_for(&m.owners, "app-1"), Some(d(47800, "a")));
-        assert_eq!(daemon_for(&m.owners, "app-9"), None);
+        assert_eq!(daemon_for(&m.owners, 62334, "app-2"), Some(d(62334, "b")));
+        // The same app_id on two daemons: each row goes to its own daemon.
+        let rows: Vec<_> = m.owners.iter().map(|(id, d)| (id.as_str(), d.port)).collect();
+        assert_eq!(rows, vec![("app-1", 47800), ("app-2", 62334), ("app-1", 62334)]);
+        assert_eq!(m.row_ports(), vec![47800, 62334, 62334]);
+        assert_eq!(daemon_for(&m.owners, 47800, "app-1"), Some(d(47800, "a")));
+        assert_eq!(daemon_for(&m.owners, 62334, "app-1"), Some(d(62334, "b")));
+        // A port without that app, an unknown app.
+        assert_eq!(daemon_for(&m.owners, 47800, "app-2"), None);
+        assert_eq!(daemon_for(&m.owners, 47800, "app-9"), None);
+        assert_eq!(daemon_for(&m.owners, 1, "app-1"), None);
     }
 
     #[test]

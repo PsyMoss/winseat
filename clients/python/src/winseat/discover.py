@@ -6,11 +6,12 @@
 
 Order: an explicit ``port`` / ``token_file`` is the only candidate; otherwise port 47800 with
 its token file, then the other ``token-<port>.txt`` files in the token folder, newest first.
-The first port that answers ``status`` wins.
+All candidates are asked at once; the first one in that order that answers ``status`` wins.
 """
 
 import os
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
@@ -119,11 +120,11 @@ def discover(
     folder: Optional[str] = None,
     probe: Optional[Callable[[Client], Dict[str, Any]]] = None,
 ) -> Discovered:
-    """The first winseatd that answers ``status``.
+    """The first winseatd (in candidate order) that answers ``status``; all are asked at once.
 
-    ``token`` needs ``port``; ``token_file`` goes to one port only; otherwise each port's own token file
-    in ``folder`` (default :func:`token_dir`) is used. ``probe`` replaces the ``status`` call
-    (tests). Raises ``WinseatError("not_running")`` when none answers, or
+    ``token`` needs ``port``; ``token_file`` goes to one port only (missing or unreadable: no
+    token); otherwise each port's own token file in ``folder`` (default :func:`token_dir`) is
+    used. ``probe`` replaces the ``status`` call (tests; it may run on several threads at once). Raises ``WinseatError("not_running")`` when none answers, or
     :class:`~winseat.errors.Unauthorized` when one refused its token (a stale token file);
     with an explicit ``port`` / ``token_file`` the error of that one port is raised instead.
     """
@@ -133,29 +134,57 @@ def discover(
     if token is not None and port is None:
         raise ValueError("token needs port (without them each port gets only its own token file)")
     explicit = port is not None or token_file is not None
-    last: Optional[WinseatError] = None
-    rejected: Optional[int] = None
-    for p in ports_to_try(port, token_file, token_files(folder)):
-        t = token
-        if t is None and token_file is not None:
-            t = _read_token(os.fspath(token_file))
-        if t is None and folder:
-            t = _read_token(os.path.join(folder, "token-%d.txt" % p))
-        c = Client("http://127.0.0.1:%d" % p, token=t, timeout=timeout)
-        try:
-            status = ask(c)
-        except WinseatError as e:
-            last = e
-            if rejected is None and _refused_token(e):
-                rejected = p
-            continue
-        return Discovered(port=p, token=t, client=c, status=status)
+    clients = [
+        (p, t, Client("http://127.0.0.1:%d" % p, token=t, timeout=timeout))
+        for p, t in _candidates(port, token, token_file, folder)
+    ]
+    # All candidates are asked at once (a dead port can take the whole timeout); the answers are
+    # then read in candidate order, so the result is the same as asking one after another.
+    pool = ThreadPoolExecutor(max_workers=len(clients), thread_name_prefix="winseat-discover")
+    try:
+        futures = [pool.submit(ask, c) for _, _, c in clients]
+        last: Optional[WinseatError] = None
+        rejected: Optional[int] = None
+        for (p, t, c), fut in zip(clients, futures):
+            try:
+                status = fut.result()
+            except WinseatError as e:
+                last = e
+                if rejected is None and _refused_token(e):
+                    rejected = p
+                continue
+            return Discovered(port=p, token=t, client=c, status=status)
+    finally:
+        # Do not wait for slower candidates once the answer is known.
+        pool.shutdown(wait=False)
     if explicit and last is not None:
         raise last
     if rejected is not None:
         # Something runs there, but the token file is not its token.
         raise Unauthorized("unauthorized", rejected_token(rejected), 401)
     raise WinseatError("not_running", NOT_RUNNING)
+
+
+def _candidates(
+    port: Optional[int],
+    token: Optional[str],
+    token_file: Optional[str],
+    folder: Optional[str],
+) -> List[Tuple[int, Optional[str]]]:
+    """``(port, token)`` of every daemon to try, in order. A ``token_file`` that is missing or
+    unreadable gives no token: never the folder's ``token-<port>.txt`` instead."""
+    out: List[Tuple[int, Optional[str]]] = []
+    for p in ports_to_try(port, token_file, token_files(folder)):
+        if token is not None:
+            t: Optional[str] = token
+        elif token_file is not None:
+            t = _read_token(os.fspath(token_file))
+        elif folder:
+            t = _read_token(os.path.join(folder, "token-%d.txt" % p))
+        else:
+            t = None
+        out.append((p, t))
+    return out
 
 
 def rejected_token(port: int) -> str:

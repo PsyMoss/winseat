@@ -127,6 +127,9 @@ default**: without `--token T` / `--token-file PATH`, winseatd generates one and
 `%LOCALAPPDATA%\Winseat\token-<port>.txt` (named in the ready line; `token_file=` is the last
 field and may contain spaces; removed again on a clean exit, and token files of daemons that are
 gone are cleared at the next start). `--no-token` restores the old open behaviour (with a warning).
+A persistent `--token-file` is for single-user machines: while winseatd is stopped, another local
+user could listen on its port and receive the token from clients that read the file; the default
+per-run token avoids this.
 `--ready-file PATH` also writes `{"port","pid","bits","token_file"}` as JSON. With a fixed port
 and token:
 
@@ -213,8 +216,12 @@ matches several apps it lists them and changes nothing.
 No flags needed to find winseatd: `--port` / `--token-file` (or `--token`, `--no-token`) when
 given; else port 47800 with its token file; else the other `token-<port>.txt` files in the token
 folder (`%LOCALAPPDATA%\Winseat`, `~/.local/state/winseat` on Linux and macOS), newest first.
-The first that answers wins; otherwise "no running winseatd found; start it with
-`winseatd serve`". When an app is missing from the table or the panel, see
+The first that answers wins; otherwise "winseatd on 127.0.0.1:PORT rejected the token (stale
+token file?)" when one runs but refused the token from its file, else "no running winseatd found;
+start it with `winseatd serve`". With several winseatd running, `status`, `watch` and `owner`
+talk only to that first one (47800 when it answers, else the one with the newest token file that
+answers; `watch` stays with it until it stops answering); pass `--port N` for another. The panel
+asks all of them and shows their apps together. When an app is missing from the table or the panel, see
 [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
 
 ### Panel

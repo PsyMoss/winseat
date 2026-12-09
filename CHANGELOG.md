@@ -3,7 +3,9 @@
 All notable changes. Versions follow [Semantic Versioning](https://semver.org); before 1.0 the API
 may still change between minor versions.
 
-## Unreleased
+## 0.2.1 (2026-12-09)
+
+A tray icon and one panel for every winseatd; apps are handed back when winseatd dies.
 
 - `winseat-panel` lists the apps of every running winseatd, not only the first that answers;
   each row's owner switch goes to that row's daemon. `--port` / `--token-file` still mean one.
@@ -13,8 +15,33 @@ may still change between minor versions.
   and `x` hides the panel to the tray.
 - `winseat-panel` runs once: starting it again shows the panel that is already running (from
   the tray, too) instead of opening a second window and tray icon.
+- `winseat.discover()` asks all candidate ports at once (the first in candidate order that
+  answers still wins), so dead ports no longer add up their timeouts.
+- Release archives (Windows, Linux) also carry TROUBLESHOOTING.md; a release tag must match the
+  version of every crate. CI also builds and tests `winseat-panel` on Linux and runs the hook,
+  core and proto tests on 32-bit Windows (full CI).
+
+### Changed
+
+- A one-shot `winseat send --pid <pid> mode bot` no longer lasts after the client exits: with no
+  other pipe client connected the hook goes back to human mode (send the input from a client that
+  stays connected).
 
 ### Fixed
+
+- winseatd's `attach` to a hook that was detached earlier (`winseat send detach`, or a detach
+  that waited for other clients) turns it back on instead of failing with `detached`.
+- `winseat-panel`: with two winseatd attached to the same app (both report `app-<pid>`), the
+  owner switch of each row goes to the daemon that listed that row, not always the first one.
+- The hook releases keys and buttons still held when its last client leaves in human mode too
+  (only the virtual state is cleared there; in bot mode the app gets the key/button ups).
+- A `detach` deferred because other hook clients were connected is now completed when the last
+  of them leaves (human mode, hooks off, window proc restored); an `attach` or `mode bot|auto`
+  from a remaining client cancels it.
+- winseatd removes its token file on exit only while it still holds its own token (a winseatd
+  restarted on the same port may have written a new one).
+- `winseat.discover(token_file=...)` with a missing or unreadable file no longer falls back to
+  the folder's `token-<port>.txt` (as `winseatd status` and the panel already did).
 
 - The hook no longer stays in bot mode when winseatd dies (killed, crashed, or
   `Daemon.stop()`): when its last pipe client disconnects without `detach`, it releases the keys

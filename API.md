@@ -27,7 +27,7 @@ how an app gets in differs.
 | `view` | `unsupported` (the window is on the desktop) | view-only VNC (wayvnc) on 127.0.0.1 | `unsupported` (the window is on the desktop) |
 | permissions | — | — | Accessibility (input) and Screen Recording (screenshots, titles) of the app winseatd runs under — `Winseat.app`; missing → `permission` |
 | token / deny.txt | `%LOCALAPPDATA%\Winseat\` | `$XDG_STATE_HOME/winseat/` (default `~/.local/state/winseat/`), token file mode 0600 | same as Linux |
-| `detach` | releases held keys/buttons, `mode human`, drops the pipe connection; the hook stays loaded | stops the app and its sway | releases held keys/buttons; the app keeps running |
+| `detach` | releases held keys/buttons, `mode human`, drops the pipe connection; the hook stays loaded. While another client (another winseatd) still uses the hook, mode and hook are left alone; the hook finishes the detach when its last client leaves | stops the app and its sway | releases held keys/buttons; the app keeps running |
 | `detach {close: true}` | launched apps only: `WM_CLOSE` to the launched tree's windows, up to 3 s, then `TerminateProcess` on what is left of the tree | same as `detach` (the flag is accepted) | launched apps only: `terminate`, up to 3 s, then `forceTerminate` |
 
 ## Concepts
@@ -69,7 +69,7 @@ app, else an error); it does not change where the input goes (see above).
 | tool | args | returns |
 |---|---|---|
 | `list_windows` | `filter?`, `exe?` | `[{hwnd, pid, title, exe, bits, size}]` |
-| `attach` | exactly one of `pid` \| `title` \| `exe` \| `cmdline_contains` \| `child_of` (more → `bad_request`), `backend?` (`hook` default, `sandbox`) | `{app_id, backend, size}` (Windows) |
+| `attach` | exactly one of `pid` \| `title` \| `exe` \| `cmdline_contains` \| `child_of` (more → `bad_request`), `backend?` (`hook` default, `sandbox`) | `{app_id, backend, size}` (Windows); plus `warning` (text) when the hook already has another client (another winseatd drives the same app) |
 | `launch` | `command` (argv array), `env?`; Linux: `width?`, `height?`; Windows: `cwd?`, `find?: {cmdline_contains?, timeout_ms?}` | Linux: `{app_id, backend:"seat", pid, sway_pid, wayland_display, display, size, window}`; Windows: the `attach` reply + `launched_pid`, `focus_returned` |
 | `view` | `app_id`, `enable?` | `{port, url, viewing}` — view-only VNC on 127.0.0.1 (Linux) |
 | `detach` | `app_id`, `close?` (default false) | ok; with `close: true` also `{closed, killed}` (see [Closing a launched app](#closing-a-launched-app)) |
@@ -88,6 +88,13 @@ app, else an error); it does not change where the input goes (see above).
 
 Every input call returns after the app had time to see it (one frame, ~50 ms) and reports
 `refused` if the human currently owns the app — agents never fight the person.
+
+* **Several winseatd on one app (Windows).** Each keeps its own pipe connection to the hook.
+  `detach` (or exit) of one leaves the mode and the hook alone while another is still connected.
+  A deferred `detach` is completed by the hook when its last client leaves, unless a remaining
+  one attaches again or sets the owner to `agent` / `auto` first (hook `attach`, `mode
+  bot|auto`). When the last client is gone for any reason (exit, crash, kill), the hook goes back
+  to human mode and releases the keys and buttons it still holds.
 
 * **One call at a time per app.** Input calls on the same `app_id` are serialized: a second
   call waits until the first has finished, so the keys of two `type_text` calls never
@@ -113,7 +120,7 @@ An overview for people and panels (`winseatd status`, `python -m winseat.panel`)
            "backend": "hook", "owner": "auto", "owner_now": "human", "actions_per_s": 4.2, "queue": 0,
            "clicks": 128, "clicks_delivered": 128, "game_cursor": [320, 240], "busy": false}],
  "devices": {"mice": 1, "keyboards": 1},
- "daemon": {"port": 47800, "pid": 5120, "version": "0.2.0"}}
+ "daemon": {"port": 47800, "pid": 5120, "version": "0.2.1"}}
 ```
 
 | field | meaning |
@@ -183,7 +190,7 @@ find it on their own, or take `--port` / `--token-file` / `--token` / `--no-toke
 | `--port N` | HTTP port on 127.0.0.1 (default 47800). `--port 0` = any free port; read it from the ready line. |
 | *(no token flag)* | **Token required by default**: winseatd generates 32 random bytes (BCryptGenRandom), writes them as 64 lowercase hex characters to `%LOCALAPPDATA%\Winseat\token-<port>.txt` (directory created) and names the file in the ready line. Send the token in `X-Winseat-Token`. |
 | `--token T` | Use this token (not written anywhere). |
-| `--token-file PATH` | Read the token from PATH (first non-empty line, trimmed); if PATH is missing or empty, generate one and write it there. |
+| `--token-file PATH` | Read the token from PATH (first non-empty line, trimmed); if PATH is missing or empty, generate one and write it there. A persistent token file is for single-user machines: while winseatd is stopped, another local user could listen on its port and receive the token from clients; the default per-run token avoids this. |
 | `--no-token` | Old behaviour, no token; a warning is logged. Any local process can then drive the attached apps. |
 | `--ready-file PATH` | When ready, also write `{"port":…, "pid":…, "bits":32\|64, "token_file":"…"}` (`token_file` only when a token file is used) to PATH atomically (temp file + rename). |
 | `--dll PATH` | Hook DLL to inject (default `winseat_hook.dll` next to winseatd.exe). |

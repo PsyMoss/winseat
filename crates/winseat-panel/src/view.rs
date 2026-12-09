@@ -22,6 +22,8 @@ pub const DIM_AFTER: Duration = Duration::from_secs(60);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RowView {
     pub app_id: String,
+    /// Port of the daemon that reported the row (0 when unknown): `set_owner` goes there.
+    pub port: u16,
     pub name: String,
     /// The name starts right-to-left (Hebrew, Arabic, ...): aligned to the right.
     pub rtl: bool,
@@ -48,8 +50,17 @@ pub struct PanelView {
     pub address: String,
 }
 
-pub fn panel_view(status: &Value, ports: &[u16]) -> PanelView {
-    let rows: Vec<RowView> = status["apps"].as_array().map(|a| a.iter().map(row_view).collect()).unwrap_or_default();
+/// `ports`: the daemons that answered; `row_ports`: the daemon of each app row, in row order.
+pub fn panel_view(status: &Value, ports: &[u16], row_ports: &[u16]) -> PanelView {
+    let rows: Vec<RowView> = status["apps"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .enumerate()
+                .map(|(i, app)| RowView { port: row_ports.get(i).copied().unwrap_or(0), ..row_view(app) })
+                .collect()
+        })
+        .unwrap_or_default();
     let dev = &status["devices"];
     PanelView {
         windows: windows_label(rows.len()),
@@ -72,6 +83,7 @@ pub fn row_view(app: &Value) -> RowView {
     let hint = yours_until_leave(app);
     RowView {
         app_id: text(&app["app_id"]),
+        port: 0,
         rtl: is_rtl(&name),
         name,
         file: file_line(app),
@@ -321,7 +333,7 @@ mod tests {
             "devices": {"mice": 1, "keyboards": 2},
             "daemon": {"port": 47800}
         });
-        let v = panel_view(&s, &[47800]);
+        let v = panel_view(&s, &[47800], &[47800, 47800]);
         assert_eq!(v.windows, "2 windows");
         assert_eq!(v.devices, "mice 1   keyboards 2");
         assert_eq!(v.address, "127.0.0.1:47800");
@@ -331,8 +343,19 @@ mod tests {
         assert_eq!(v.rows[1].owner, "agent");
         assert_eq!(windows_label(1), "1 window");
         assert_eq!(windows_label(0), "0 windows");
-        let none = panel_view(&json!({"ok": true}), &[1]);
+        let none = panel_view(&json!({"ok": true}), &[1], &[]);
         assert_eq!((none.rows.len(), none.devices.as_str()), (0, "mice 0   keyboards 0"));
+    }
+
+    #[test]
+    fn rows_carry_their_daemon_port() {
+        // The same app_id from two daemons: told apart by port.
+        let s = json!({"ok": true, "apps": [{"app_id": "app-5"}, {"app_id": "app-5"}, {"app_id": "app-6"}]});
+        let v = panel_view(&s, &[47800, 62334], &[47800, 62334]);
+        let rows: Vec<_> = v.rows.iter().map(|r| (r.app_id.as_str(), r.port)).collect();
+        // A row without a known port gets 0 (set_owner finds no daemon for it).
+        assert_eq!(rows, vec![("app-5", 47800), ("app-5", 62334), ("app-6", 0)]);
+        assert_eq!(row_view(&json!({"app_id": "app-1"})).port, 0);
     }
 
     #[test]

@@ -545,6 +545,14 @@ impl Core {
         };
         let app = Arc::new(App::new(pid, created));
         let st = app.hook_state().context("the hook pipe exists but does not answer `state`")?;
+        if !injected {
+            // A hook loaded earlier may have been detached (`winseat send detach`, or a detach
+            // deferred until its last client left): turn it back on. `attach` on a live hook
+            // changes nothing, and it cancels a detach that is still pending.
+            if let Err(e) = app.cmd(Command::Attach) {
+                eprintln!("winseatd: attach {}: the hook refused `attach`: {e:#}", app.id);
+            }
+        }
         drop(process);
         let app = {
             let mut apps = lock(&self.apps);

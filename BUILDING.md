@@ -44,7 +44,10 @@ cargo test --release
 ```
 Unit tests cover the pipe protocol and `winseatd` (routing, MCP, device leases, coordinates).
 Live tests need a real window: e.g. start `C:\Windows\SysWOW64\charmap.exe` (32-bit), then
-`winseat inject --pid <pid>` and `winseat send --pid <pid> state`.
+`winseat inject --pid <pid>` and `winseat send --pid <pid> state`. Each `send` is its own pipe
+client: `send ... mode bot` lasts only until it exits (with no other client connected the hook
+goes back to human mode), so test bot-mode input from a client that stays connected (winseatd,
+or the `Winseat` class in `clients/winseat_client.py`).
 
 ## End-to-end test
 `tests/e2e/run_e2e.py` (Python 3.8+, standard library only) proves that every key, button and

@@ -257,8 +257,8 @@ fn serve(cli: &Cli, core: Arc<Core>) -> Result<()> {
     let (token, token_file) = resolve_token(cli, port)?;
     // Our own default token file goes away on a clean exit.
     if cli.token.is_none() && cli.token_file.is_none() {
-        if let Some(p) = &token_file {
-            startup::remember_own_token(p.clone());
+        if let (Some(p), Some(t)) = (&token_file, &token) {
+            startup::remember_own_token(p.clone(), t.clone());
         }
     }
     // Token files of dead daemons pile up: clear them in the background (connects can be slow).

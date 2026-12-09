@@ -1,6 +1,6 @@
 [package]
 name = "winseat-panel"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 license = "MIT"
 description = "Winseat panel: a small window with every attached app, its owner switch and counters"

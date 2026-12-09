@@ -117,24 +117,72 @@ pub fn clients() -> usize {
     CLIENTS.load(Ordering::Acquire)
 }
 
-/// A client left and `remaining` are still connected: the mode to switch to. The last one gone
-/// (killed, crashed, or simply closed without `detach`) hands the app back to the person, so it
-/// never stays in bot mode with nobody driving it.
-fn on_client_gone(remaining: usize, mode: Mode) -> Option<Mode> {
-    (remaining == 0 && mode != Mode::Human).then_some(Mode::Human)
+/// How held keys and buttons are let go when the last client leaves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Release {
+    Nothing,
+    /// Key/button ups to the app (the window proc lets virtual messages through).
+    Post,
+    /// Virtual state only: the window proc would drop the ups (human mode, detached).
+    Forget,
 }
 
-/// After a client thread ends: if nobody is left, release what the bot holds and switch to
-/// human mode. The hook stays loaded and the window subclassed (only the mode changes).
+/// What to do after a client left.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Gone {
+    release: Release,
+    /// Switch to this mode.
+    mode: Option<Mode>,
+    /// Run the deferred `detach`.
+    detach: bool,
+}
+
+const STAY: Gone = Gone { release: Release::Nothing, mode: None, detach: false };
+
+/// A client left and `remaining` are still connected. The last one gone (killed, crashed, or
+/// closed without `detach`) hands the app back to the person: held keys and buttons are let go
+/// (posted when `can_post`, else only cleared), the mode becomes human, and a `detach` deferred
+/// while others were connected is done now.
+fn on_client_gone(remaining: usize, mode: Mode, holds: bool, can_post: bool, detach_pending: bool) -> Gone {
+    if remaining > 0 {
+        return STAY;
+    }
+    let release = match (holds, can_post) {
+        (false, _) => Release::Nothing,
+        (true, true) => Release::Post,
+        (true, false) => Release::Forget,
+    };
+    Gone { release, mode: (mode != Mode::Human).then_some(Mode::Human), detach: detach_pending }
+}
+
+/// After a client thread ends: if nobody is left, release what the bot holds, switch to human
+/// mode and finish a deferred detach. Without one the hook stays loaded and the window
+/// subclassed (only the mode changes).
 fn client_gone() {
     let _exec = EXEC.lock().unwrap_or_else(|e| e.into_inner());
     // Counted again under the lock: a new client may have connected meanwhile.
-    let Some(mode) = on_client_gone(clients(), state::lock().mode) else { return };
+    let g = {
+        let s = state::lock();
+        on_client_gone(clients(), s.mode, s.holds_any(), s.is_bot(), s.detach_pending)
+    };
+    if g == STAY {
+        return;
+    }
     // Ups first, while still in bot mode, so the app sees them.
-    let (keys, buttons) = commands::release_all();
-    state::update(|s| s.set_mode(mode));
+    let (keys, buttons) = match g.release {
+        Release::Nothing => (0, 0),
+        Release::Post => commands::release_all(),
+        Release::Forget => commands::forget_held(),
+    };
+    if let Some(m) = g.mode {
+        state::update(|s| s.set_mode(m));
+    }
+    if g.detach {
+        commands::detach_now();
+    }
     log::info!(
-        "pipe: last client gone without detach; back to human mode (released {keys} key(s), {buttons} button(s))"
+        "pipe: last client gone; human mode{} (released {keys} key(s), {buttons} button(s))",
+        if g.detach { ", deferred detach done" } else { "" }
     );
 }
 
@@ -266,12 +314,38 @@ mod tests {
 
     #[test]
     fn last_client_gone_hands_back() {
+        let gone = |remaining, mode| on_client_gone(remaining, mode, false, true, false);
         // Nobody left: human, unless it already is.
-        assert_eq!(on_client_gone(0, Mode::Bot), Some(Mode::Human));
-        assert_eq!(on_client_gone(0, Mode::Auto), Some(Mode::Human));
-        assert_eq!(on_client_gone(0, Mode::Human), None);
+        assert_eq!(gone(0, Mode::Bot).mode, Some(Mode::Human));
+        assert_eq!(gone(0, Mode::Auto).mode, Some(Mode::Human));
+        assert_eq!(gone(0, Mode::Human), STAY);
         // Another client still drives the app: nothing changes.
-        assert_eq!(on_client_gone(1, Mode::Bot), None);
-        assert_eq!(on_client_gone(3, Mode::Auto), None);
+        assert_eq!(gone(1, Mode::Bot), STAY);
+        assert_eq!(gone(3, Mode::Auto), STAY);
+        assert_eq!(on_client_gone(2, Mode::Bot, true, true, true), STAY);
+    }
+
+    #[test]
+    fn last_client_gone_releases_held_keys() {
+        // Bot mode: ups posted, then human.
+        let g = on_client_gone(0, Mode::Bot, true, true, false);
+        assert_eq!(g, Gone { release: Release::Post, mode: Some(Mode::Human), detach: false });
+        // Already human (the window proc drops virtual messages): cleared, mode unchanged.
+        let g = on_client_gone(0, Mode::Human, true, false, false);
+        assert_eq!(g, Gone { release: Release::Forget, mode: None, detach: false });
+        // Auto while the person has the app: cleared only.
+        assert_eq!(on_client_gone(0, Mode::Auto, true, false, false).release, Release::Forget);
+        // Nothing held: nothing to release.
+        assert_eq!(on_client_gone(0, Mode::Bot, false, true, false).release, Release::Nothing);
+    }
+
+    #[test]
+    fn last_client_gone_finishes_a_deferred_detach() {
+        let g = on_client_gone(0, Mode::Bot, true, true, true);
+        assert_eq!(g, Gone { release: Release::Post, mode: Some(Mode::Human), detach: true });
+        let g = on_client_gone(0, Mode::Human, false, false, true);
+        assert_eq!(g, Gone { release: Release::Nothing, mode: None, detach: true });
+        // Others still connected: it keeps waiting.
+        assert!(!on_client_gone(1, Mode::Human, false, false, true).detach);
     }
 }

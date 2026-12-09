@@ -25,9 +25,11 @@ profile must keep unwinding: every hook runs inside `catch_unwind`.
 Pipe `\\.\pipe\winseat-<pid>` (also the pre-rename `vinput-<pid>`), created by the DLL. Every
 command gets one reply line: `ok`, `ok <data>` or `err <reason>`. Several clients may connect at
 once; commands from all clients run one at a time, so a hold is never interleaved. When the last
-client disconnects without `detach` (its winseatd was killed or crashed), the hook releases the
-keys and buttons it still holds and switches to `mode human`; it stays loaded. So a one-shot
-client (`winseat send`) leaves the app in human mode unless another client stays connected.
+client disconnects (its winseatd exited, was killed or crashed), the hook releases the keys and
+buttons it still holds (key/button ups to the app in bot mode; in human mode only the virtual
+state is cleared) and switches to `mode human`; it stays loaded unless a `detach` was deferred
+(see below), which is then done. So a one-shot client (`winseat send mode bot`) leaves the app in
+human mode when it exits, unless another client stays connected.
 
 ```
 mode bot|human|auto          # see Modes
@@ -45,7 +47,9 @@ state                        # ok mode=<m> x=<x> y=<y> buttons=<bits> focus_lock
                              #   missing on older hooks)
 set <name> 0|1               # options: post_messages, post_char, raw_input
 detach | attach              # restore / re-enable all hooks and the window proc; a detach while
-                             # other clients are connected is deferred (ok, nothing changes)
+                             # other clients are connected is deferred (ok, nothing changes yet):
+                             # it is done when the last client leaves, and cancelled by an
+                             # `attach` or `mode bot|auto` from any client meanwhile
 focus_to <hex hwnd>          # if this process owns the real foreground, activate hwnd (another
                              # process's window) with the original SetForegroundWindow: ok gave=1|0
 map <game_w> <game_h> [gain] # game's logical size (e.g. 640 480) and mouse speed in % (default 100)
@@ -144,7 +148,7 @@ enable, which is slow in apps with many threads).
 ```
 winseat inject --pid <pid> | --title <substring>   [--dll <path>]
 winseat launch [--dll <path>] <exe> [args…]
-winseat send --pid <pid> <command…>                # one-shot pipe client
+winseat send --pid <pid> <command…>                # one-shot pipe client (`mode bot` ends with it)
 ```
 
 Prints `pipe=\\.\pipe\winseat-<pid>`. Refuses a process of the other bitness with a clear

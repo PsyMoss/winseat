@@ -5,7 +5,9 @@
 pub enum Action {
     None,
     /// Left click on the icon, or the "Show / hide" menu item.
+    #[cfg_attr(not(windows), allow(dead_code))]
     Toggle,
+    #[cfg_attr(not(windows), allow(dead_code))]
     Quit,
 }
 

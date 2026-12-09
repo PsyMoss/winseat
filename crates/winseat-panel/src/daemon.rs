@@ -159,7 +159,7 @@ pub fn ports_to_try(port: Option<u16>, token_file: Option<&Path>, files: &[(u16,
         return vec![named.unwrap_or(DEFAULT_PORT)];
     }
     let mut rest: Vec<(u16, SystemTime)> = files.to_vec();
-    rest.sort_by(|a, b| b.1.cmp(&a.1));
+    rest.sort_by_key(|a| std::cmp::Reverse(a.1));
     let mut out = vec![DEFAULT_PORT];
     for (p, _) in rest {
         if !out.contains(&p) {

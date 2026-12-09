@@ -11,7 +11,8 @@ pub enum Start {
     /// No panel was running: keep this one; [`Instance::show_requested`] tells when another
     /// start asked to see it.
     First(Instance),
-    /// A panel already runs and was asked to show itself.
+    /// A panel already runs and was asked to show itself (Windows only).
+    #[cfg_attr(not(windows), allow(dead_code))]
     Running,
 }
 

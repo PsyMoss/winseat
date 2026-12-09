@@ -15,6 +15,8 @@ export struct PartData {
 
 export struct RowData {
     app-id: string,
+    // port of the daemon that reported the row (two daemons may report the same app-id)
+    port: int,
     name: string,
     rtl: bool,
     file: string,
@@ -119,7 +121,8 @@ component OwnerItem inherits Rectangle {
 component CompactRow inherits Rectangle {
     in property <RowData> data;
     in property <int> ox;
-    callback set-owner(string, string);
+    // (daemon port, app-id, switch label)
+    callback set-owner(int, string, string);
     height: 26px;
 
     HorizontalLayout {
@@ -156,20 +159,20 @@ component CompactRow inherits Rectangle {
         OwnerItem {
             label: "agent";
             chosen: root.data.owner == "agent";
-            clicked => { root.set-owner(root.data.app-id, "agent"); }
+            clicked => { root.set-owner(root.data.port, root.data.app-id, "agent"); }
         }
         Text { text: "|"; font-size: 11px; color: #61797a; vertical-alignment: center; }
         OwnerItem {
             label: "auto";
             chosen: root.data.owner == "auto";
-            clicked => { root.set-owner(root.data.app-id, "auto"); }
+            clicked => { root.set-owner(root.data.port, root.data.app-id, "auto"); }
         }
         Text { text: "|"; font-size: 11px; color: #61797a; vertical-alignment: center; }
         OwnerItem {
             label: "you";
             you: true;
             chosen: root.data.owner == "you";
-            clicked => { root.set-owner(root.data.app-id, "you"); }
+            clicked => { root.set-owner(root.data.port, root.data.app-id, "you"); }
         }
     }
 }
@@ -180,7 +183,8 @@ component AppRow inherits Rectangle {
     // width of one monospace character
     in property <length> ch;
     in property <int> ox;
-    callback set-owner(string, string);
+    // (daemon port, app-id, switch label)
+    callback set-owner(int, string, string);
 
     VerticalLayout {
         padding-left: 12px + root.ox * 1px;
@@ -219,7 +223,7 @@ component AppRow inherits Rectangle {
             OwnerItem {
                 label: "agent";
                 chosen: root.data.owner == "agent";
-                clicked => { root.set-owner(root.data.app-id, "agent"); }
+                clicked => { root.set-owner(root.data.port, root.data.app-id, "agent"); }
             }
             Text {
                 text: "|";
@@ -231,7 +235,7 @@ component AppRow inherits Rectangle {
             OwnerItem {
                 label: "auto";
                 chosen: root.data.owner == "auto";
-                clicked => { root.set-owner(root.data.app-id, "auto"); }
+                clicked => { root.set-owner(root.data.port, root.data.app-id, "auto"); }
             }
             Text {
                 text: "|";
@@ -244,7 +248,7 @@ component AppRow inherits Rectangle {
                 label: "you";
                 you: true;
                 chosen: root.data.owner == "you";
-                clicked => { root.set-owner(root.data.app-id, "you"); }
+                clicked => { root.set-owner(root.data.port, root.data.app-id, "you"); }
             }
         }
 
@@ -312,7 +316,8 @@ export component PanelWindow inherits Window {
     in property <string> devices-short;
     out property <bool> hovering: hover.has-hover;
 
-    callback set-owner(string, string);
+    // (daemon port, app-id, switch label)
+    callback set-owner(int, string, string);
     callback drag-by(length, length);
     callback drag-done();
     callback minimize();
@@ -503,14 +508,14 @@ export component PanelWindow inherits Window {
                         if root.compact: CompactRow {
                             data: r;
                             ox: root.ox;
-                            set-owner(app, owner) => { root.set-owner(app, owner); }
+                            set-owner(port, app, owner) => { root.set-owner(port, app, owner); }
                         }
                         if !root.compact: AppRow {
                             data: r;
                             mono: root.mono-font;
                             ch: root.ch;
                             ox: root.ox;
-                            set-owner(app, owner) => { root.set-owner(app, owner); }
+                            set-owner(port, app, owner) => { root.set-owner(port, app, owner); }
                         }
                         Rectangle {
                             height: 1px;

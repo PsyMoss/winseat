@@ -58,7 +58,20 @@ fn log_text(line: &str, parsed: bool, reply: &Reply, count: &AtomicU64) -> Strin
     format!("{name} (typed command #{n}) -> {outcome}")
 }
 
+/// A client that still wants the hook (`attach`, `mode bot|auto`) cancels a deferred detach.
+fn cancels_pending_detach(cmd: &Command) -> bool {
+    matches!(cmd, Command::Attach | Command::Mode(Mode::Bot | Mode::Auto))
+}
+
 fn execute(cmd: Command) -> Reply {
+    if cancels_pending_detach(&cmd) {
+        let mut s = state::lock();
+        if s.detach_pending {
+            s.detach_pending = false;
+            drop(s);
+            log::info!("deferred detach cancelled: a client still uses the hook");
+        }
+    }
     match cmd {
         Command::Mode(m) => {
             state::update(|s| s.set_mode(m));
@@ -479,15 +492,7 @@ pub fn release_all() -> (usize, usize) {
     let n = (keys.len(), buttons.len());
     if hwnd == 0 {
         // No window to tell: just forget them.
-        state::update(|s| {
-            for k in &keys {
-                s.set_key(*k, false);
-            }
-            for b in &buttons {
-                s.set_button(*b, false);
-            }
-        });
-        return n;
+        return forget_held();
     }
     for k in keys {
         key(hwnd, k, false);
@@ -498,25 +503,42 @@ pub fn release_all() -> (usize, usize) {
     n
 }
 
+/// Clears every held key and button in the virtual state without posting anything (for when
+/// the window proc would not let virtual messages through). Returns (keys, buttons).
+pub fn forget_held() -> (usize, usize) {
+    state::update(|s| s.forget_held())
+}
+
 fn detach(clients: usize) -> Reply {
     if let Some(others) = detach_deferred(clients) {
+        // Done by the pipe when the last client leaves (unless someone attaches again).
+        state::lock().detach_pending = true;
         log::info!("detach deferred: {others} other client(s) still connected");
         return Reply::ok();
     }
+    detach_now();
+    Reply::ok()
+}
+
+/// The real detach: human mode, hooks off, the original window proc back.
+pub fn detach_now() {
     state::update(|s| {
         s.set_mode(Mode::Human);
         s.detached = true;
+        s.detach_pending = false;
     });
     hooks::set_all_enabled(false);
     let restored = window::unsubclass();
     log::info!("detached (window proc restored: {restored})");
-    Reply::ok()
 }
 
 fn attach() -> Reply {
     hooks::set_all_enabled(true);
     let sub = window::resubclass();
-    state::update(|s| s.detached = false);
+    state::update(|s| {
+        s.detached = false;
+        s.detach_pending = false;
+    });
     log::info!("attached (window subclassed: {sub})");
     Reply::ok()
 }
@@ -570,5 +592,15 @@ mod tests {
         // Another winseatd still uses the hook: deferred.
         assert_eq!(detach_deferred(2), Some(1));
         assert_eq!(detach_deferred(4), Some(3));
+    }
+
+    #[test]
+    fn who_cancels_a_deferred_detach() {
+        assert!(cancels_pending_detach(&Command::Attach));
+        assert!(cancels_pending_detach(&Command::Mode(Mode::Bot)));
+        assert!(cancels_pending_detach(&Command::Mode(Mode::Auto)));
+        assert!(!cancels_pending_detach(&Command::Mode(Mode::Human)));
+        assert!(!cancels_pending_detach(&Command::Detach));
+        assert!(!cancels_pending_detach(&Command::State));
     }
 }

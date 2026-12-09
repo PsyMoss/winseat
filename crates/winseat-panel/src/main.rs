@@ -128,9 +128,10 @@ fn run(args: Args, instance: single::Instance) -> Result<(), slint::PlatformErro
 
     ui.on_set_owner({
         let shared = shared.clone();
-        move |app_id: SharedString, label: SharedString| {
+        move |port: i32, app_id: SharedString, label: SharedString| {
             let Some(owner) = view::owner_value(label.as_str()) else { return };
-            let Some(d) = daemon::daemon_for(&shared.owners.lock().unwrap(), app_id.as_str()) else { return };
+            let Ok(port) = u16::try_from(port) else { return };
+            let Some(d) = daemon::daemon_for(&shared.owners.lock().unwrap(), port, app_id.as_str()) else { return };
             let app_id = app_id.to_string();
             let wake = wake_tx.clone();
             std::thread::spawn(move || {
@@ -258,12 +259,12 @@ fn run(args: Args, instance: single::Instance) -> Result<(), slint::PlatformErro
 /// Asks every daemon for `status` every second (or at once after a `set_owner`) and pushes
 /// every change to the UI.
 fn poll_loop(given: Given, shared: Arc<Shared>, wake: Receiver<()>, weak: slint::Weak<PanelWindow>) {
-    let mut last: Option<Option<(Vec<u16>, Value)>> = None;
+    let mut last: Option<Option<Poll>> = None;
     loop {
         let now = fetch(&given, &shared);
         if last.as_ref() != Some(&now) {
             *shared.last_change.lock().unwrap() = Instant::now();
-            let shown = now.as_ref().map(|(ports, v)| view::panel_view(v, ports));
+            let shown = now.as_ref().map(|p| view::panel_view(&p.status, &p.ports, &p.row_ports));
             let weak = weak.clone();
             let pushed = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = weak.upgrade() {
@@ -282,13 +283,23 @@ fn poll_loop(given: Given, shared: Arc<Shared>, wake: Receiver<()>, weak: slint:
     }
 }
 
+/// What one poll shows.
+#[derive(Debug, PartialEq)]
+struct Poll {
+    /// Daemons that answered.
+    ports: Vec<u16>,
+    /// The daemon of each app row, in row order.
+    row_ports: Vec<u16>,
+    status: Value,
+}
+
 /// One poll of every candidate: the merged status and its ports; remembers each row's daemon.
-fn fetch(given: &Given, shared: &Shared) -> Option<(Vec<u16>, Value)> {
+fn fetch(given: &Given, shared: &Shared) -> Option<Poll> {
     let dir = daemon::data_dir();
     let replies = daemon::find_all(given, dir.as_deref(), daemon::status).unwrap_or_default();
     let merged = daemon::merge(&replies);
     *shared.owners.lock().unwrap() = merged.as_ref().map(|m| m.owners.clone()).unwrap_or_default();
-    merged.map(|m| (m.ports, m.status))
+    merged.map(|m| Poll { row_ports: m.row_ports(), ports: m.ports, status: m.status })
 }
 
 fn apply(ui: &PanelWindow, shown: Option<view::PanelView>) {
@@ -327,6 +338,7 @@ fn row_data(r: view::RowView) -> RowData {
         r.counters.into_iter().map(|(label, value)| PartData { label: label.into(), value: value.into() }).collect();
     RowData {
         app_id: r.app_id.into(),
+        port: i32::from(r.port),
         name: r.name.into(),
         rtl: r.rtl,
         file: r.file.into(),

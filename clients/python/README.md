@@ -112,8 +112,12 @@ print(found.port, found.status["apps"])
 found.client.set_owner("app-1234", "auto")
 ```
 
-`discover(port=None, token=None, token_file=None)`; raises `WinseatError` with code
-`not_running` when no winseatd answers.
+`discover(port=None, token=None, token_file=None)`: all candidate ports are asked at once, the
+first in that order that answers wins. `token` needs `port`; a `token_file` that is missing or
+unreadable means no token (never the folder's `token-<port>.txt`). Raises `WinseatError` with
+code `not_running` when no winseatd answers, or `Unauthorized` ("winseatd on 127.0.0.1:PORT
+rejected the token (stale token file?)") when one answered but refused the token; with an
+explicit `port` / `token_file`, the error of that port.
 
 ## Panel
 

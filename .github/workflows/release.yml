@@ -7,8 +7,9 @@ name: Release
 #                                 winseat-panel is not packaged for macOS yet)
 #   winseat-<ver>-py3-none-any.whl  Python client (<ver> = <v> without the leading "v")
 # Each archive holds one folder named like the archive (see packaging/QUICKSTART.md).
-# A tag vX.Y.Z publishes a GitHub Release, only when it matches the versions in
-# crates/winseatd/Cargo.toml and clients/python/pyproject.toml and every test passed. A manual
+# The Windows and Linux archives also carry README.md and TROUBLESHOOTING.md.
+# A tag vX.Y.Z publishes a GitHub Release, only when it matches the versions in every
+# crates/*/Cargo.toml and clients/python/pyproject.toml and every test passed. A manual
 # run or a PR touching packaging only uploads the files as workflow artifacts.
 
 on:
@@ -37,6 +38,15 @@ jobs:
             echo "::error::versions differ: Cargo.toml $cargo_v, pyproject.toml $py_v, __init__.py $init_v"
             exit 1
           fi
+          # Every crate ships in the same release: all carry the same version (so the tag's).
+          # Not plugins/winseat/.claude-plugin/plugin.json: the plugin is versioned separately.
+          for f in crates/*/Cargo.toml; do
+            v=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$f" | head -n 1)
+            if [ "$v" != "$cargo_v" ]; then
+              echo "::error::$f has version '$v', expected $cargo_v (crates/winseatd/Cargo.toml)"
+              exit 1
+            fi
+          done
           if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$cargo_v" ]; then
             echo "::error::tag $GITHUB_REF_NAME does not match the version v$cargo_v (Cargo.toml / pyproject.toml)"
             exit 1
@@ -61,7 +71,7 @@ jobs:
           $x64 = 'target\x86_64-pc-windows-msvc\release'; $x86 = 'target\i686-pc-windows-msvc\release'
           Copy-Item "$x64\winseatd.exe", "$x64\winseat-panel.exe", "$x64\winseat.exe", "$x64\winseat_hook.dll" $d
           Copy-Item "$x86\winseat.exe", "$x86\winseat_hook.dll" "$d\x86"
-          Copy-Item README.md, LICENSE-AGPL, LICENSE-MIT, LICENSING.md, packaging\QUICKSTART.md $d
+          Copy-Item README.md, TROUBLESHOOTING.md, LICENSE-AGPL, LICENSE-MIT, LICENSING.md, packaging\QUICKSTART.md $d
           Compress-Archive -Path $d -DestinationPath "$d.zip"
       - uses: actions/upload-artifact@v4
         with: { name: windows, path: "winseat-*-windows.zip" }
@@ -81,7 +91,7 @@ jobs:
         run: |
           v=$([ "$GITHUB_REF_TYPE" = tag ] && echo "$GITHUB_REF_NAME" || echo dev)
           d=winseat-$v-linux-x86_64
-          mkdir -p $d && cp target/release/winseatd target/release/winseat-panel README.md LICENSE-AGPL LICENSE-MIT LICENSING.md packaging/QUICKSTART.md $d/
+          mkdir -p $d && cp target/release/winseatd target/release/winseat-panel README.md TROUBLESHOOTING.md LICENSE-AGPL LICENSE-MIT LICENSING.md packaging/QUICKSTART.md $d/
           tar czf $d.tar.gz $d
       - uses: actions/upload-artifact@v4
         with: { name: linux, path: "winseat-*-linux-x86_64.tar.gz" }

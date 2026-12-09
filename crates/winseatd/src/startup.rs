@@ -151,17 +151,27 @@ pub fn remove_stale_tokens(dir: &Path, own_port: u16) {
     }
 }
 
-/// This daemon's default token file, removed on a clean exit.
-static OWN_TOKEN: OnceLock<PathBuf> = OnceLock::new();
+/// This daemon's default token file and the token it wrote there, removed on a clean exit.
+static OWN_TOKEN: OnceLock<(PathBuf, String)> = OnceLock::new();
 
-pub fn remember_own_token(path: PathBuf) {
-    let _ = OWN_TOKEN.set(path);
+pub fn remember_own_token(path: PathBuf, token: String) {
+    let _ = OWN_TOKEN.set((path, token));
 }
 
-/// Remove this daemon's default token file (if it wrote one). Errors are ignored.
+/// Remove this daemon's default token file (if it wrote one and it still holds our token).
+/// Errors are ignored.
 pub fn remove_own_token() {
-    if let Some(p) = OWN_TOKEN.get() {
-        let _ = std::fs::remove_file(p);
+    if let Some((p, t)) = OWN_TOKEN.get() {
+        remove_token_if_ours(p, t);
+    }
+}
+
+/// Remove `path` only while it still holds `token`: a winseatd restarted on the same port may
+/// have written its own token there. True when removed.
+pub fn remove_token_if_ours(path: &Path, token: &str) -> bool {
+    match read_token_file(path) {
+        Ok(Some(t)) if t == token => std::fs::remove_file(path).is_ok(),
+        _ => false,
     }
 }
 
@@ -384,6 +394,23 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(std::fs::metadata(&f).unwrap().permissions().mode() & 0o777, 0o600);
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn own_token_file_removed_only_while_ours() {
+        let dir = std::env::temp_dir().join(format!("winseatd-test-own-{}", std::process::id()));
+        let f = dir.join("token-47800.txt");
+        write_atomic(&f, b"mine\n").unwrap();
+        // A restarted winseatd on the same port wrote its own token: kept.
+        write_atomic(&f, b"theirs\n").unwrap();
+        assert!(!remove_token_if_ours(&f, "mine"));
+        assert_eq!(read_token_file(&f).unwrap().as_deref(), Some("theirs"));
+        // Still ours: removed.
+        assert!(remove_token_if_ours(&f, "theirs"));
+        assert!(!f.exists());
+        // Already gone: nothing to do.
+        assert!(!remove_token_if_ours(&f, "theirs"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

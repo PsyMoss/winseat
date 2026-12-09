@@ -42,9 +42,12 @@ jobs:
       - name: Test
         if: matrix.target == 'x86_64-pc-windows-msvc'
         run: cargo test --release --locked --target ${{ matrix.target }}
+      - name: Test (32-bit hook and helper crates)
+        if: matrix.target == 'i686-pc-windows-msvc'
+        run: cargo test --release --locked --target ${{ matrix.target }} -p winseat-hook -p winseat-core -p winseat-proto
 
   linux:
-    # winseatd's seat backend; the other crates are Windows-only.
+    # winseatd's seat backend and the panel; the other crates are Windows-only.
     runs-on: ubuntu-latest
     env:
       RUSTFLAGS: -D warnings
@@ -54,10 +57,12 @@ jobs:
         run: |
           rustup update stable --no-self-update
           rustup default stable
+      # Slint (winit + femtovg/software renderer) needs fontconfig and xkbcommon headers.
+      - run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev libxcb-shape0-dev libxcb-xfixes0-dev
       - name: Build
-        run: cargo build --release --locked -p winseatd -p winseat-proto
+        run: cargo build --release --locked -p winseatd -p winseat-proto -p winseat-panel
       - name: Test
-        run: cargo test --release --locked -p winseatd -p winseat-proto
+        run: cargo test --release --locked -p winseatd -p winseat-proto -p winseat-panel
 
   macos:
     # winseatd's cgevent backend (Apple silicon runner); x86_64 is cross-built. Full CI only.

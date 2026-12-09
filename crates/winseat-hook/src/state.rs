@@ -56,6 +56,8 @@ pub struct State {
     /// Auto mode only: the owner currently has the game.
     pub auto_human: bool,
     pub detached: bool,
+    /// A `detach` came while other clients were connected: done when the last one leaves.
+    pub detach_pending: bool,
     pub hwnd: usize,
     /// Virtual cursor, client coordinates of `hwnd`.
     pub x: i32,
@@ -105,6 +107,7 @@ impl State {
             mode: Mode::Auto,
             auto_human: false,
             detached: false,
+            detach_pending: false,
             hwnd: 0,
             x: 0,
             y: 0,
@@ -238,6 +241,25 @@ impl State {
             .filter(|b| self.buttons & b.bit() != 0)
             .collect();
         (keys, buttons)
+    }
+
+    /// Lets go of everything [`State::held`] lists in the virtual state only (no messages are
+    /// posted). Returns (keys, buttons) released.
+    pub fn forget_held(&mut self) -> (usize, usize) {
+        let (keys, buttons) = self.held();
+        for k in &keys {
+            self.set_key(*k, false);
+        }
+        for b in &buttons {
+            self.set_button(*b, false);
+        }
+        (keys.len(), buttons.len())
+    }
+
+    /// Anything held down in the virtual state.
+    pub fn holds_any(&self) -> bool {
+        let (keys, buttons) = self.held();
+        !keys.is_empty() || !buttons.is_empty()
     }
 
     /// MK_* flags for mouse messages.
@@ -629,5 +651,21 @@ mod tests {
         }
         assert_eq!(s.held(), (vec![], vec![]));
         assert!(!s.key_down(0x10) && !s.key_down(0xA1) && !s.key_down(0x41));
+    }
+
+    #[test]
+    fn forget_held_clears_the_virtual_state() {
+        let key = |n: &str| Key::by_name(n).unwrap();
+        let mut s = State::new();
+        assert!(!s.holds_any());
+        assert_eq!(s.forget_held(), (0, 0));
+        s.set_key(key("w"), true);
+        s.set_key(key("lctrl"), true);
+        s.set_button(Button::Left, true);
+        assert!(s.holds_any());
+        assert_eq!(s.forget_held(), (2, 1));
+        assert!(!s.holds_any());
+        assert_eq!(s.buttons, 0);
+        assert!(!s.key_down(0x11) && !s.key_down(0xA2) && !s.key_down(0x57));
     }
 }
